@@ -8,6 +8,8 @@ const els = {
   audience: $('audience'),
   stuck: $('stuck'),
   style: $('style'),
+  styleGrid: $('styleGrid'),
+  styleHint: $('styleHint'),
   resolution: $('resolution'),
   fps: $('fps'),
   buildPrompt: $('buildPrompt'),
@@ -50,6 +52,321 @@ const HARD_RULES = [
   '收尾必须是一个问句；问句后不出现“你觉得呢 / 你学会了吗 / 下期见”，且问句之后画面静止 2 秒。',
 ];
 
+const STYLE_PRESETS = [
+  {
+    id: 'auto',
+    name: '自动',
+    desc: '按主题自动决定',
+    preview: {
+      bg: 'linear-gradient(135deg, #1b2438, #392a5f 55%, #23325a)',
+      ink: '#f0f4ff',
+      accent: '#a78bfa',
+      subBg: 'rgba(0,0,0,.55)',
+      subInk: '#ffffff',
+      subBorder: 'rgba(255,255,255,.22)',
+      subRadius: '8px',
+      pattern: 'pv-grid',
+      title: '自动',
+      caption: '按主题',
+    },
+    promptLines: [],
+  },
+  {
+    id: 'blockframe',
+    name: '积木风 BlockFrame',
+    desc: '奶油底 · 黑描边 · 糖果色',
+    preview: {
+      bg: '#F6EEDD',
+      ink: '#191714',
+      accent: '#FF6B57',
+      subBg: 'rgba(255,253,247,.94)',
+      subInk: '#191714',
+      subBorder: '#191714',
+      subRadius: '8px',
+      pattern: 'pv-paper',
+      title: '标题',
+      caption: '字幕样式',
+    },
+    promptLines: [
+      '背景：奶油底 #F6EEDD，可加很淡的纸感或格子；内容主要放在纸白 #FFFDF7 卡片上。',
+      '主色/强调：主文字近黑 #191714；纸白 #FFFDF7；强调色珊瑚 #FF6B57、黄 #FFC53D、薄荷 #3ECF8E、蓝 #4DABF7、紫 #B197FC，同一屏选 1–2 个。',
+      '造型：积木/贴纸风——3px 粗黑描边、4–8px 硬边投影、14–20px 圆角；像积木或贴纸，不要写实渐变。',
+      '字幕：底部居中，纸白 rgba(255,253,247,.92) 底、近黑字、2.5px 黑描边、14px 圆角、4px 硬阴影；当前词用珊瑚底白字。',
+      '字体：圆润粗体无衬线中文；标题和数字可以更大。',
+    ],
+  },
+  {
+    id: 'dark-hud',
+    name: '暗夜科技 HUD',
+    desc: '深蓝黑 · 霓虹青紫 · 网格',
+    preview: {
+      bg: '#0A0F1E',
+      ink: '#E6F1FF',
+      accent: '#38BDF8',
+      subBg: 'rgba(5,7,15,.86)',
+      subInk: '#E6F1FF',
+      subBorder: 'rgba(56,189,248,.55)',
+      subRadius: '6px',
+      pattern: 'pv-grid',
+      title: '标题',
+      caption: '字幕样式',
+    },
+    promptLines: [
+      '背景：深蓝黑 #0A0F1E；可加极淡网格、扫描线、边缘发光；卡片用深蓝 #111A2E。',
+      '主色/强调：主文字 #E6F1FF；辅助 #7C8DB0；强调青 #38BDF8、薄荷 #2DD4BF、紫 #A78BFA、黄 #FFD166，亮色不要大面积铺满。',
+      '造型：细线框、低透明度发光、圆角 10–14px；HUD/仪表/科技界面感，保持克制。',
+      '字幕：底部居中，深色半透明药丸 rgba(5,7,15,.82)，1px 青色边，10px 圆角；字色 #E6F1FF；当前词青底深色字。',
+      '字体：无衬线中文；小标签/数字可用等宽。',
+    ],
+  },
+  {
+    id: 'editorial',
+    name: '编辑杂志风',
+    desc: '纸白 · 衬线 · 黑白红',
+    preview: {
+      bg: '#FAF6EE',
+      ink: '#141414',
+      accent: '#B33A3A',
+      subBg: 'rgba(255,255,255,.95)',
+      subInk: '#141414',
+      subBorder: '#141414',
+      subRadius: '2px',
+      pattern: 'pv-paper',
+      title: '标题',
+      caption: '字幕样式',
+      font: 'Georgia, "Source Han Serif SC", SimSun, serif',
+    },
+    promptLines: [
+      '背景：米白纸 #FAF6EE；纸白 #FFFFFF 版面；细黑线分栏；不要大圆角卡片和厚阴影。',
+      '主色/强调：墨黑 #141414；强调红 #B33A3A（一屏最多一处）；辅助赭石 #C98B2D、藏蓝 #33506B。',
+      '版式：杂志/报刊感——超大衬线标题偏一侧、窄栏、细线、大引号、页码/期号；不要霓虹和彩色贴纸。',
+      '字幕：底部居中，纸白半透明底、黑字、1px 黑细边、2px 小圆角；当前词红底白字。',
+      '字体：标题和正文用衬线（Georgia/思源宋体/宋体）；等宽只用于编号/页码。动作慢而稳。',
+    ],
+  },
+  {
+    id: 'terminal',
+    name: '终端极客风',
+    desc: '黑绿 · 等宽 · 打字',
+    preview: {
+      bg: '#070907',
+      ink: '#B8FFCC',
+      accent: '#39FF6E',
+      subBg: 'rgba(0,0,0,.88)',
+      subInk: '#B8FFCC',
+      subBorder: '#1E3B26',
+      subRadius: '5px',
+      pattern: 'pv-scan',
+      title: '> title',
+      caption: '字幕样式',
+      font: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    promptLines: [
+      '背景：#070907；面板 #0B120C；可加很淡的扫描线。',
+      '主色/强调：荧光绿 #39FF6E / 浅绿 #B8FFCC；辅助青 #4DD0E1、黄 #FFB000、紫 #B388FF；全套等宽字体。',
+      '版式：一个终端会话——以 `$ 命令` 打字机、输出逐行显示、日志/进度行呈现；不要圆角彩色卡片。',
+      '字幕：底部居中，黑底 rgba(0,0,0,.85)、绿字、1px 暗绿边、6px 圆角；可在两侧加 echo « »；当前词荧光绿底黑字。',
+      '动效：打字为主，短淡入；光标可以用正弦呼吸，但不能用 CSS 动画。',
+    ],
+  },
+  {
+    id: 'whiteboard',
+    name: '手绘白板风',
+    desc: '白底 · 手写 · 涂鸦',
+    preview: {
+      bg: '#FEFEFB',
+      ink: '#1F2430',
+      accent: '#E3402F',
+      subBg: 'rgba(255,255,255,.95)',
+      subInk: '#1F2430',
+      subBorder: '#1F2430',
+      subRadius: '10px',
+      title: '标题',
+      caption: '字幕样式',
+      font: '"Segoe Print", "Comic Sans MS", KaiTi, cursive',
+    },
+    promptLines: [
+      '背景：白底 #FEFEFB；纸白卡片；要有手绘/白板感。',
+      '主色/强调：墨黑 #1F2430；强调红 #E3402F、黄 #F5B700、绿 #2F9E63、蓝 #2B6CB0；手写字体回退（Comic Sans/KaiTi）。',
+      '造型：3px 墨线、歪歪扭扭的圆角、轻硬阴影、便利贴/便签/箭头/圈注/打勾；元素要像手画出来的。',
+      '字幕：底部居中，纸白底、墨黑字、手绘感 3px 墨边、歪圆角；当前词黄底黑字。',
+      '版式：白板逐步填满，像有人边讲边画；不要正规网格和工业感。',
+    ],
+  },
+  {
+    id: 'swiss',
+    name: '极简瑞士风',
+    desc: '留白 · 网格 · 一点红',
+    preview: {
+      bg: '#F4F3EF',
+      ink: '#0A0A0A',
+      accent: '#E63946',
+      subBg: 'rgba(255,255,255,.95)',
+      subInk: '#0A0A0A',
+      subBorder: '#0A0A0A',
+      subRadius: '0px',
+      title: '标题',
+      caption: '字幕样式',
+    },
+    promptLines: [
+      '背景：浅灰白 #F4F3EF；纯白 #FFFFFF 版面；大留白；无渐变、无纹理。',
+      '主色/强调：黑 #0A0A0A；强调红 #E63946（一屏只出现一次）；辅助黄 #F2C230、深绿 #2A9D8F、藏蓝 #1D4ED8；Helvetica/Arial 无衬线。',
+      '版式：严格网格、细线分栏、编号表格、巨大数字/单词当图形主体；无圆角、无阴影、无卡片。',
+      '字幕：底部居中，白底黑字、2px 黑边、直角；当前词红底白字。',
+      '动效：快而脆，淡入/上移 0.12–0.3s；不要弹跳。',
+    ],
+  },
+  {
+    id: 'ink',
+    name: '国潮水墨风',
+    desc: '宣纸 · 朱砂 · 楷宋',
+    preview: {
+      bg: '#F5EDDC',
+      ink: '#26221C',
+      accent: '#B7412E',
+      subBg: 'rgba(251,246,234,.95)',
+      subInk: '#26221C',
+      subBorder: '#26221C',
+      subRadius: '4px',
+      pattern: 'pv-paper',
+      title: '标题',
+      caption: '字幕样式',
+      font: 'KaiTi, "STKaiti", "Source Han Serif SC", SimSun, serif',
+    },
+    promptLines: [
+      '背景：宣纸 #F5EDDC；纸白 #FBF6EA；可加水墨晕染、界格、细墨线、留白。',
+      '主色/强调：墨 #26221C；朱砂 #B7412E；藤黄 #D9A404；描金 #C9A227；字体用楷体/宋体衬线。',
+      '版式：可竖排标题或对联式两栏（阅读顺序右→左）、印章红块、汉字编号一二三、月洞窗；不要现代渐变/霓虹。',
+      '字幕：底部居中，宣纸底、墨字、2px 墨边、4px 圆角、楷体/宋体；当前词朱砂底白字。',
+      '动效：墨晕开式慢淡入，钤印式轻 pop；整体雅、慢、稳。',
+    ],
+  },
+  {
+    id: 'glass',
+    name: '玻璃拟态',
+    desc: '极光 · 磨砂 · 圆角',
+    preview: {
+      bg: '#EEF1FF',
+      ink: '#1E1B3A',
+      accent: '#7C3AED',
+      subBg: 'rgba(255,255,255,.66)',
+      subInk: '#1E1B3A',
+      subBorder: 'rgba(255,255,255,.8)',
+      subRadius: '14px',
+      pattern: 'pv-aurora',
+      title: '标题',
+      caption: '字幕样式',
+    },
+    promptLines: [
+      '背景：极光色场——浅底 #EEF1FF 上加紫/粉/蓝 radial-gradient 色斑，可以随 t 缓慢漂移。',
+      '主色/强调：深紫墨 #1E1B3A；半透明白磨砂卡片 rgba(255,255,255,.42)；大圆角 20px+、细白边、柔和投影；强调紫 #7C3AED、粉 #EC4899、蓝 #2563EB。',
+      '造型：磨砂玻璃层、通透、居中英雄式；不要纯色大块和硬边；文字/字幕条也用玻璃面板。',
+      '字幕：底部居中，白色磨砂半透明底、深色字、20px 圆角、柔和阴影；当前词紫→粉渐变底白字。',
+      '动效：柔和淡入/上移 0.5–0.7s；弹入轻微、少用。',
+    ],
+  },
+  {
+    id: 'clay',
+    name: '黏土拟态',
+    desc: '粉彩 · 软胶 · 药丸',
+    preview: {
+      bg: '#F1ECFF',
+      ink: '#4A4458',
+      accent: '#FF8FA3',
+      subBg: 'rgba(248,245,255,.95)',
+      subInk: '#4A4458',
+      subBorder: 'rgba(255,255,255,.55)',
+      subRadius: '999px',
+      pattern: 'pv-clay',
+      title: '标题',
+      caption: '字幕样式',
+    },
+    promptLines: [
+      '背景：粉彩 #F1ECFF；卡片 #F8F5FF；无描边、无锐角。',
+      '主色/强调：灰紫 #4A4458；珊瑚粉 #FF8FA3、黄 #FFD166、薄荷 #8BE8CB、天蓝 #9EC5FF、淡紫 #C9B6FF。',
+      '造型：黏土/软胶玩具——大圆角、胶囊/圆形、同色系底，双层阴影（外投影 + 内高光/内暗边）；不要黑描边。',
+      '字幕：底部居中，纸白半透明底、粗字、999px 药丸、蓬松阴影；当前词珊瑚→紫渐变底白字。',
+      '动效：pop 有回弹感但别过火；元素像被捏出来。',
+    ],
+  },
+  {
+    id: 'blueprint',
+    name: '蓝图工程风',
+    desc: '工程蓝 · 细网格 · 白线',
+    preview: {
+      bg: '#123C6B',
+      ink: '#DCEBFF',
+      accent: '#FFC857',
+      subBg: 'rgba(18,60,107,.9)',
+      subInk: '#DCEBFF',
+      subBorder: '#DCEBFF',
+      subRadius: '0px',
+      pattern: 'pv-blueprint',
+      title: '标题',
+      caption: '字幕样式',
+      font: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    promptLines: [
+      '背景：工程蓝 #123C6B；白色制图细网格（细格约 24px、粗格约 120px 的两层网格）；图框和角部十字规线。',
+      '主色/强调：浅蓝白 #DCEBFF；辅助 #7FA3CC；强调只用琥珀黄 #FFC857；文字多用等宽。',
+      '造型：虚线框、FIG. 图号、尺寸标注、引线、注释块、线框图；不要厚圆角卡片和柔和渐变。',
+      '字幕：底部居中，深蓝半透明底、浅蓝白字、1px 白色虚线边、方角；前面可加 ※；当前词黄底深蓝字。',
+      '动效：像描图纸展开的 wipe/fade，0.3–0.5s，干脆利落。',
+    ],
+  },
+  {
+    id: 'pixel',
+    name: '像素复古游戏',
+    desc: '8-bit · 硬边 · 对话框',
+    preview: {
+      bg: '#1A1C2C',
+      ink: '#F4F4F4',
+      accent: '#FFCD75',
+      subBg: '#293173',
+      subInk: '#F4F4F4',
+      subBorder: '#F4F4F4',
+      subRadius: '0px',
+      pattern: 'pv-pixel',
+      title: 'TITLE',
+      caption: '字幕样式',
+      font: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    },
+    promptLines: [
+      '背景：夜蓝 #1A1C2C；面板 #293173；粗黑边和硬阴影。',
+      '主色/强调：白 #F4F4F4；PICO-8 色板红 #FF004D、黄 #FFCD75、绿 #00E436、蓝 #29ADFF、粉 #FF77A8；全套等宽粗体。',
+      '造型：8-bit 游戏 UI——4px 黑粗边、5–8px 硬投影、方角、像素对话框/任务清单/血条；不要柔和模糊。',
+      '字幕：底部居中，蓝色面板底、白字、4px 黑边、5px 硬阴影、方角；可用 ❝ ❞ 装饰；当前词黄底深色字。',
+      '动效：硬切/短弹（0.25–0.35s），不要拖尾和慢缓动。',
+    ],
+  },
+  {
+    id: 'stage',
+    name: '深蓝舞台风',
+    desc: '深夜蓝 · 大面板 · 渐变',
+    preview: {
+      bg: '#0B1120',
+      ink: '#E8EEFB',
+      accent: '#4DA3FF',
+      subBg: 'rgba(10,16,30,.82)',
+      subInk: '#E8EEFB',
+      subBorder: 'rgba(120,160,255,.35)',
+      subRadius: '8px',
+      pattern: 'pv-grid',
+      title: '标题',
+      caption: '字幕样式',
+    },
+    promptLines: [
+      '背景：深夜蓝 #0B1120；极淡网格、中心暗角；内容装进大圆角深蓝面板 #141E33（细亮边）。',
+      '主色/强调：浅蓝白 #E8EEFB；强调浅蓝 #4DA3FF → 紫 #8B7CFF 渐变；金色 #FFB454 用于数据/影视段；辅助 #8494B8。',
+      '版式：发布会/能力展示——左上节号标题、面板底部细进度线、巨大数字/渐变词；留白从容。',
+      '字幕：底部居中，深色半透明底、浅色字、1px 淡蓝边、12px 圆角；当前词浅蓝底深色字。',
+      '动效：fade/up 0.4–0.6s；数字上滚；场景过渡自然，不要硬闪。',
+    ],
+  },
+];
+
+let selectedStyleId = 'auto';
+
 let rendering = false;
 let cancelRequested = false;
 let currentObjectUrl = null;
@@ -78,6 +395,70 @@ function getConfig() {
   };
 }
 
+function updateStyleHint() {
+  const preset = STYLE_PRESETS.find((item) => item.id === selectedStyleId) || STYLE_PRESETS[0];
+  els.styleHint.textContent = preset.id === 'auto'
+    ? '当前：自动（由 M4 按主题决定风格）'
+    : `当前：${preset.name}（已写入给 M4 的提示词）`;
+}
+
+function selectStyle(id) {
+  if (!STYLE_PRESETS.some((item) => item.id === id)) return;
+  selectedStyleId = id;
+  els.styleGrid.querySelectorAll('.style-card').forEach((card) => {
+    const active = card.dataset.style === id;
+    card.classList.toggle('selected', active);
+    card.setAttribute('aria-checked', active ? 'true' : 'false');
+  });
+  updateStyleHint();
+  buildPrompt();
+}
+
+function renderStyleCards() {
+  els.styleGrid.textContent = '';
+  STYLE_PRESETS.forEach((preset) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'style-card';
+    button.dataset.style = preset.id;
+    button.setAttribute('role', 'radio');
+    button.setAttribute('aria-checked', preset.id === selectedStyleId ? 'true' : 'false');
+    if (preset.id === selectedStyleId) button.classList.add('selected');
+
+    const swatch = document.createElement('span');
+    swatch.className = 'style-swatch' + (preset.preview.pattern ? ` ${preset.preview.pattern}` : '');
+    swatch.style.setProperty('--pv-bg', preset.preview.bg);
+    swatch.style.setProperty('--pv-ink', preset.preview.ink);
+    swatch.style.setProperty('--pv-accent', preset.preview.accent);
+    swatch.style.setProperty('--pv-sub-bg', preset.preview.subBg);
+    swatch.style.setProperty('--pv-sub-ink', preset.preview.subInk);
+    swatch.style.setProperty('--pv-sub-border', preset.preview.subBorder);
+    swatch.style.setProperty('--pv-sub-radius', preset.preview.subRadius);
+    if (preset.preview.font) swatch.style.setProperty('--pv-title-font', preset.preview.font);
+
+    const title = document.createElement('span');
+    title.className = 'pv-title';
+    title.textContent = preset.preview.title || '标题';
+    const accent = document.createElement('span');
+    accent.className = 'pv-accent';
+    const caption = document.createElement('span');
+    caption.className = 'pv-caption';
+    caption.textContent = preset.preview.caption || '字幕样式';
+    swatch.append(title, accent, caption);
+
+    const name = document.createElement('span');
+    name.className = 'style-name';
+    name.textContent = preset.name;
+    const desc = document.createElement('span');
+    desc.className = 'style-desc';
+    desc.textContent = preset.desc;
+    button.append(swatch, name, desc);
+    button.addEventListener('click', () => selectStyle(preset.id));
+    els.styleGrid.appendChild(button);
+  });
+  updateStyleHint();
+}
+
 function segmentSeconds(duration) {
   let elapsed = 0;
   const result = [];
@@ -101,11 +482,23 @@ function buildPrompt() {
 
   const minWords = Math.round(cfg.duration * 4);
   const maxWords = Math.round(cfg.duration * 4.5);
-  const styleLine = cfg.style ? `画面风格参考：${cfg.style}。` : '画面风格由你按主题自定。';
+  const preset = STYLE_PRESETS.find((item) => item.id === selectedStyleId) || STYLE_PRESETS[0];
+  const customStyle = cfg.style.trim();
+  let styleLines;
+  if (preset.id === 'auto') {
+    styleLines = [customStyle ? `画面风格参考：${customStyle}。` : '画面风格由你按主题自定。'];
+  } else {
+    styleLines = [
+      `【视觉风格模板：${preset.name}】`,
+      '必须严格使用这个模板的画面风格、背景、主色、字幕样式和版式特征；不要换成其他风格，也不要只换颜色不改版式。',
+      ...preset.promptLines,
+    ];
+    if (customStyle) styleLines.push(`额外风格补充（在不破坏模板的前提下）：${customStyle}。`);
+  }
 
   const lines = [
     `用代码从零做一条 ${cfg.duration} 秒的口播短片，讲「${cfg.topic}」；说给「${cfg.audience}」听，他此刻卡在「${cfg.stuck}」。`,
-    styleLine,
+    ...styleLines,
     '',
     '【第一原则：字幕是时间轴，画面要解释概念】',
     '一句口播 = 一个独立场景。字幕每换一句，画面必须换成专门解释这一句的视觉；禁止同一套通用动画从片头跑到片尾、只换底部字幕。',
@@ -1179,5 +1572,6 @@ els.duration.addEventListener('change', () => {
 });
 
 // 初始化示例值
+renderStyleCards();
 buildPrompt();
 checkEnvironment();

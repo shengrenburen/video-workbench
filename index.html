@@ -13,13 +13,14 @@
       <h1>口播短片工作台</h1>
       <p class="sub">M4 负责写脚本与代码，网页负责渲染并导出 MP4</p>
     </div>
-    <span class="pill">v0.3 · 无声版</span>
+    <span class="pill">v0.4 · 无声版</span>
   </header>
 
   <main>
     <details class="card help" open>
       <summary>怎么用（给操作的人 / 给 M4 的说明）</summary>
       <ol>
+        <li>先在「视频风格模板」里点一张卡片，一键设置风格、背景、底色和字幕样式。</li>
         <li>填下面四个空（时长、主题、说给谁、他卡在哪），点「生成给 M4 的提示词」。</li>
         <li>把提示词发给 M4，让它只返回一个完整 HTML 文件；不要让它输出 MP4，也不需要它访问本地文件。</li>
         <li>把 M4 返回的 HTML 原样贴到下方，点「渲染并导出 MP4」。渲染在本网页的浏览器里完成。</li>
@@ -29,7 +30,21 @@
     </details>
 
     <section class="card">
-      <h2><span class="num">1</span> 四句话定方向</h2>
+      <h2><span class="num">1</span> 选一个视频风格模板</h2>
+      <p class="hint">点一下卡片，同时设置画面风格、背景、底色和字幕样式；会自动写进给 M4 的提示词。</p>
+      <div id="styleGrid" class="style-grid" role="radiogroup" aria-label="视频风格模板"></div>
+      <p id="styleHint" class="hint" aria-live="polite"></p>
+      <details class="more">
+        <summary>自定义补充（可选）</summary>
+        <div class="field">
+          <label for="style">在模板基础上补充（可留空）</label>
+          <input id="style" type="text" placeholder="例：更活泼一点、少用红色、画面里加一点纸感">
+        </div>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">2</span> 四句话定方向</h2>
       <div class="field">
         <label for="duration">全片时长（秒，60–100）</label>
         <input id="duration" type="number" min="60" max="100" step="1" value="80" inputmode="numeric">
@@ -46,13 +61,6 @@
         <label for="stuck">他此刻卡住的事 / 正在做的动作</label>
         <input id="stuck" type="text" placeholder="例：文档打开十分钟，人已经在洗杯子" value="文档打开十分钟，人已经在洗杯子">
       </div>
-      <details class="more">
-        <summary>可选：画风、底色、留白、字幕风格</summary>
-        <div class="field">
-          <label for="style">风格（可留空，由 M4 自定）</label>
-          <input id="style" type="text" placeholder="例：手绘插画、深色纸感、极简留白">
-        </div>
-      </details>
       <div class="row">
         <div class="field">
           <label for="resolution">分辨率</label>
@@ -74,7 +82,7 @@
     </section>
 
     <section class="card">
-      <h2><span class="num">2</span> 把提示词交给 M4</h2>
+      <h2><span class="num">3</span> 把提示词交给 M4</h2>
       <textarea id="prompt" rows="10" readonly placeholder="点上面的按钮生成..."></textarea>
       <div class="row">
         <button id="copyPrompt">复制提示词</button>
@@ -83,7 +91,7 @@
     </section>
 
     <section class="card">
-      <h2><span class="num">3</span> 贴回 M4 的 HTML，导出 MP4</h2>
+      <h2><span class="num">4</span> 贴回 M4 的 HTML，导出 MP4</h2>
       <textarea id="code" rows="8" spellcheck="false" placeholder="把 M4 返回的完整 HTML 贴到这里（从 <!doctype html> 或 <html> 开始）。"></textarea>
       <div class="row wrap">
         <button id="loadSample">载入示例代码</button>
@@ -108,7 +116,7 @@
     </section>
 
     <section class="card">
-      <h2><span class="num">4</span> 验收：肉眼可查的十项</h2>
+      <h2><span class="num">5</span> 验收：肉眼可查的十项</h2>
       <label class="check"><input type="checkbox"> 每句字幕都换一个与这句意思对应的画面；没有一套通用动画连续盖住两句以上字幕。</label>
       <label class="check"><input type="checkbox"> 具体形象（大脑、杯子、时钟、键盘等）要一眼能认出；不能只是两个椭圆或几个色块拼起来。</label>
       <label class="check"><input type="checkbox"> 动作平滑：起停有缓动或弹簧，没有抽搐、跳帧、匀速硬切或每帧乱闪。</label>

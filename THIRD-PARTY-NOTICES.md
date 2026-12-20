@@ -41,3 +41,19 @@ License. Copyright (c) for Lucide Contributors.
 The `VideoMotion.interpolate()` API is modeled after Remotion's `interpolate()`
 API. No Remotion source code is bundled; the implementation in this project is
 independent.
+
+## Style templates
+
+The style presets in `public/app.js` — BlockFrame, Dark HUD, Editorial,
+Terminal, Whiteboard, Swiss, Ink, Glass, Clay, Blueprint, Pixel and Stage — are
+adapted from the style kits in
+[wwwzhouhui/skills_collection/voice-to-video](https://github.com/wwwzhouhui/skills_collection/tree/main/voice-to-video)
+(MIT License). Colors, layout DNA and subtitle styles were rewritten as Canvas
+2D prompt instructions for this project. The related
+[liangdabiao/video-skills-toolkit](https://github.com/liangdabiao/video-skills-toolkit)
+(MIT) informed the motion vocabulary.
+
+The caption-only "Agent Video Style Kit" from
+[vargHQ/code2video-templates](https://github.com/vargHQ/code2video-templates)
+(MIT) was reviewed as a reference for outlined caption styling; it is not
+bundled as a full style preset.
