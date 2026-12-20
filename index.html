@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e14">
+  <title>口播短片工作台 · M4</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>口播短片工作台</h1>
+      <p class="sub">M4 负责写脚本与代码，网页负责渲染并导出 MP4</p>
+    </div>
+    <span class="pill">v0.3 · 无声版</span>
+  </header>
+
+  <main>
+    <details class="card help" open>
+      <summary>怎么用（给操作的人 / 给 M4 的说明）</summary>
+      <ol>
+        <li>填下面四个空（时长、主题、说给谁、他卡在哪），点「生成给 M4 的提示词」。</li>
+        <li>把提示词发给 M4，让它只返回一个完整 HTML 文件；不要让它输出 MP4，也不需要它访问本地文件。</li>
+        <li>把 M4 返回的 HTML 原样贴到下方，点「渲染并导出 MP4」。渲染在本网页的浏览器里完成。</li>
+        <li>检查成片，按最下面的清单逐条验收。第一版只有画面和字幕，声音暂未接入。</li>
+      </ol>
+      <p class="hint">这个页面必须用能被 M4 访问的地址打开；如果 M4 是云端任务，不能使用 <code>127.0.0.1</code> 或局域网地址。</p>
+    </details>
+
+    <section class="card">
+      <h2><span class="num">1</span> 四句话定方向</h2>
+      <div class="field">
+        <label for="duration">全片时长（秒，60–100）</label>
+        <input id="duration" type="number" min="60" max="100" step="1" value="80" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label for="topic">一句话主题</label>
+        <input id="topic" type="text" placeholder="例：为什么一打开文档就想先收拾桌子" value="为什么一打开文档就想先收拾桌子">
+      </div>
+      <div class="field">
+        <label for="audience">说给哪一类具体的人听</label>
+        <input id="audience" type="text" placeholder="要带具体处境" value="刚接手写方案、每天打开文档先擦一遍键盘的人">
+      </div>
+      <div class="field">
+        <label for="stuck">他此刻卡住的事 / 正在做的动作</label>
+        <input id="stuck" type="text" placeholder="例：文档打开十分钟，人已经在洗杯子" value="文档打开十分钟，人已经在洗杯子">
+      </div>
+      <details class="more">
+        <summary>可选：画风、底色、留白、字幕风格</summary>
+        <div class="field">
+          <label for="style">风格（可留空，由 M4 自定）</label>
+          <input id="style" type="text" placeholder="例：手绘插画、深色纸感、极简留白">
+        </div>
+      </details>
+      <div class="row">
+        <div class="field">
+          <label for="resolution">分辨率</label>
+          <select id="resolution">
+            <option value="1920x1080" selected>1920 × 1080（16:9）</option>
+            <option value="1280x720">1280 × 720（手机更快）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fps">帧率</label>
+          <select id="fps">
+            <option value="30" selected>30 fps</option>
+            <option value="60">60 fps（更顺，导出更慢）</option>
+            <option value="24">24 fps</option>
+          </select>
+        </div>
+      </div>
+      <button id="buildPrompt" class="primary">生成给 M4 的提示词</button>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">2</span> 把提示词交给 M4</h2>
+      <textarea id="prompt" rows="10" readonly placeholder="点上面的按钮生成..."></textarea>
+      <div class="row">
+        <button id="copyPrompt">复制提示词</button>
+        <span id="copyHint" class="hint" aria-live="polite"></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">3</span> 贴回 M4 的 HTML，导出 MP4</h2>
+      <textarea id="code" rows="8" spellcheck="false" placeholder="把 M4 返回的完整 HTML 贴到这里（从 <!doctype html> 或 <html> 开始）。"></textarea>
+      <div class="row wrap">
+        <button id="loadSample">载入示例代码</button>
+        <button id="renderBtn" class="primary">渲染并导出 MP4</button>
+        <button id="cancelBtn" class="danger" hidden>取消</button>
+      </div>
+      <p id="envHint" class="hint"></p>
+      <details id="storyboardBox" class="more" hidden>
+        <summary>逐句分镜检查（读取代码里的 window.__video.scenes）</summary>
+        <p id="storyboardMeta" class="hint"></p>
+        <ol id="storyboardList" class="storyboard"></ol>
+      </details>
+      <div id="status" class="status" aria-live="polite">等待渲染</div>
+      <progress id="progress" max="100" value="0" hidden></progress>
+      <div id="result" class="result" hidden>
+        <video id="preview" controls playsinline preload="metadata"></video>
+        <div class="row">
+          <a id="download" class="button primary" download>下载 MP4</a>
+          <span id="sizeHint" class="hint"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2><span class="num">4</span> 验收：肉眼可查的十项</h2>
+      <label class="check"><input type="checkbox"> 每句字幕都换一个与这句意思对应的画面；没有一套通用动画连续盖住两句以上字幕。</label>
+      <label class="check"><input type="checkbox"> 具体形象（大脑、杯子、时钟、键盘等）要一眼能认出；不能只是两个椭圆或几个色块拼起来。</label>
+      <label class="check"><input type="checkbox"> 动作平滑：起停有缓动或弹簧，没有抽搐、跳帧、匀速硬切或每帧乱闪。</label>
+      <label class="check"><input type="checkbox"> 把口播稿念一遍，掐表是否落在填的时长里；超了或短了，退回改字数，不动结构。</label>
+      <label class="check"><input type="checkbox"> 搜「我」字，除了「我试过」那一句，全片不该出现。</label>
+      <label class="check"><input type="checkbox"> 搜转折句，全片只能有一处「其实、只是、不是……而是」。</label>
+      <label class="check"><input type="checkbox"> 搜数字和符号，任何数字、版本号、文件名、工具名出现即返工。</label>
+      <label class="check"><input type="checkbox"> 数动作，动作段只能有一个动作，没有「第一、第二」。</label>
+      <label class="check"><input type="checkbox"> 看最后一行，是不是问号收尾，后面有没有「你觉得呢」「你学会了吗」「下期见」。</label>
+      <label class="check"><input type="checkbox"> 再看问句之后的两秒，画面应当停住，不是切 LOGO 或结束卡。</label>
+    </section>
+  </main>
+
+  <footer class="foot">渲染在本机浏览器完成，文件不会自动上传。声音（配音 / 音乐）将在下一版接入。</footer>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
