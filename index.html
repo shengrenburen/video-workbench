@@ -11,9 +11,9 @@
   <header class="top">
     <div>
       <h1>口播短片工作台</h1>
-      <p class="sub">M4 负责写脚本与代码，网页负责渲染并导出 MP4</p>
+      <p class="sub">M4 负责写脚本与代码，网页负责渲染、时间轴剪辑并导出 MP4</p>
     </div>
-    <span class="pill">v0.4 · 无声版</span>
+    <span class="pill">v0.5 · 无声版</span>
   </header>
 
   <main>
@@ -24,6 +24,7 @@
         <li>填下面四个空（时长、主题、说给谁、他卡在哪），点「生成给 M4 的提示词」。</li>
         <li>把提示词发给 M4，让它只返回一个完整 HTML 文件；不要让它输出 MP4，也不需要它访问本地文件。</li>
         <li>把 M4 返回的 HTML 原样贴到下方，点「渲染并导出 MP4」。渲染在本网页的浏览器里完成。</li>
+        <li>需要用时间轴时，在「剪辑时间轴与素材库」里把整片或分镜素材拖到轨道，或点「＋」加到当前轨道；这一步需要能点击、拖动网页的模型（Computer Use）。</li>
         <li>检查成片，按最下面的清单逐条验收。第一版只有画面和字幕，声音暂未接入。</li>
       </ol>
       <p class="hint">这个页面必须用能被 M4 访问的地址打开；如果 M4 是云端任务，不能使用 <code>127.0.0.1</code> 或局域网地址。</p>
@@ -115,8 +116,75 @@
       </div>
     </section>
 
+    <section class="card timeline-card" id="timelineCard">
+      <h2><span class="num">5</span> 剪辑时间轴与素材库</h2>
+      <div class="callout warn">
+        <strong>需要屏幕点击能力：</strong>这个时间轴和素材库要靠模型点击、拖动网页（Computer Use / 浏览器操作）才能用；只会生成文字或代码、不能点击屏幕的模型无法直接操作它。你可以先用它写代码出素材，再让能点屏幕的模型来剪。
+      </div>
+      <div class="timeline-top">
+        <div class="timeline-preview-wrap">
+          <canvas id="timelinePreview" class="timeline-preview" width="960" height="540"></canvas>
+        </div>
+        <div class="timeline-side">
+          <div class="row wrap">
+            <button id="timelinePlay" type="button">▶ 播放</button>
+            <button id="timelineStop" type="button" hidden>停止</button>
+            <button id="timelineExport" type="button" class="primary">导出时间轴 MP4</button>
+            <button id="timelineClear" type="button">清空时间轴</button>
+          </div>
+          <p id="timelineReadout" class="hint">0.00 / 0.00 秒 · 1920×1080 @ 30fps</p>
+          <progress id="timelineProgress" max="100" value="0" hidden></progress>
+          <div id="timelineStatus" class="status" aria-live="polite">素材库为空：先在上方渲染一段代码。</div>
+          <div id="timelineResult" class="result" hidden>
+            <video id="timelineVideo" controls playsinline preload="metadata"></video>
+            <div class="row">
+              <a id="timelineDownload" class="button primary" download>下载时间轴 MP4</a>
+              <span id="timelineSizeHint" class="hint"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="timeline-editor">
+        <div class="timeline-labels">
+          <div class="timeline-ruler-spacer"></div>
+          <button type="button" class="timeline-track-label active" data-track="main" id="trackLabelMain">主画面</button>
+          <button type="button" class="timeline-track-label" data-track="overlay" id="trackLabelOverlay">叠加层</button>
+        </div>
+        <div class="timeline-scroll" id="timelineScroll">
+          <div class="timeline-content" id="timelineContent">
+            <div class="timeline-ruler" id="timelineRuler"></div>
+            <div class="timeline-lane" data-track="main" id="timelineLaneMain"></div>
+            <div class="timeline-lane" data-track="overlay" id="timelineLaneOverlay"></div>
+            <div class="timeline-playhead" id="timelinePlayhead"></div>
+          </div>
+        </div>
+      </div>
+      <p class="hint">主画面在下，叠加层在上；叠加层要放透明底素材，否则会盖住下层。当前代码渲染会自动收进“整片 + 分镜”，更细的透明图层需要让 M4 把每一层单独输出成透明底素材。</p>
+
+      <div id="timelineClipEditor" class="clip-editor" hidden>
+        <span id="clipEditorName"></span>
+        <label>开始<input id="clipStart" type="number" min="0" step="0.1" inputmode="decimal"></label>
+        <label>素材入点<input id="clipSourceIn" type="number" min="0" step="0.1" inputmode="decimal"></label>
+        <label>时长<input id="clipDuration" type="number" min="0.1" step="0.1" inputmode="decimal"></label>
+        <label>轨道<select id="clipTrack">
+          <option value="main">主画面</option>
+          <option value="overlay">叠加层</option>
+        </select></label>
+        <button id="clipApply" type="button">应用</button>
+        <button id="clipDelete" type="button" class="danger">删除片段</button>
+      </div>
+
+      <div class="asset-library-head">
+        <strong>素材库（整片 + 分镜）</strong>
+        <span class="hint">代码渲染成功后自动加入。拖动素材卡上的「⠿ 拖动」到指定轨道和时间；也可以先点当前轨道名，再点「＋」追加到该轨道末尾。</span>
+      </div>
+      <div id="assetLibrary" class="asset-library"></div>
+      <p class="hint">素材库和时间轴只保存在当前页面会话里，刷新会清空；剪好后请先导出。本版时间轴还没有音频轨。</p>
+    </section>
+
     <section class="card">
-      <h2><span class="num">5</span> 验收：肉眼可查的十项</h2>
+      <h2><span class="num">6</span> 验收：肉眼可查的十项</h2>
       <label class="check"><input type="checkbox"> 每句字幕都换一个与这句意思对应的画面；没有一套通用动画连续盖住两句以上字幕。</label>
       <label class="check"><input type="checkbox"> 具体形象（大脑、杯子、时钟、键盘等）要一眼能认出；不能只是两个椭圆或几个色块拼起来。</label>
       <label class="check"><input type="checkbox"> 动作平滑：起停有缓动或弹簧，没有抽搐、跳帧、匀速硬切或每帧乱闪。</label>

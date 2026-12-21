@@ -30,6 +30,36 @@ const els = {
   preview: $('preview'),
   download: $('download'),
   sizeHint: $('sizeHint'),
+  timelinePreview: $('timelinePreview'),
+  timelineCard: $('timelineCard'),
+  timelinePlay: $('timelinePlay'),
+  timelineStop: $('timelineStop'),
+  timelineExport: $('timelineExport'),
+  timelineClear: $('timelineClear'),
+  timelineReadout: $('timelineReadout'),
+  timelineProgress: $('timelineProgress'),
+  timelineStatus: $('timelineStatus'),
+  timelineResult: $('timelineResult'),
+  timelineVideo: $('timelineVideo'),
+  timelineDownload: $('timelineDownload'),
+  timelineSizeHint: $('timelineSizeHint'),
+  timelineScroll: $('timelineScroll'),
+  timelineContent: $('timelineContent'),
+  timelineRuler: $('timelineRuler'),
+  timelineLaneMain: $('timelineLaneMain'),
+  timelineLaneOverlay: $('timelineLaneOverlay'),
+  timelinePlayhead: $('timelinePlayhead'),
+  timelineClipEditor: $('timelineClipEditor'),
+  clipEditorName: $('clipEditorName'),
+  clipStart: $('clipStart'),
+  clipSourceIn: $('clipSourceIn'),
+  clipDuration: $('clipDuration'),
+  clipTrack: $('clipTrack'),
+  clipApply: $('clipApply'),
+  clipDelete: $('clipDelete'),
+  trackLabelMain: $('trackLabelMain'),
+  trackLabelOverlay: $('trackLabelOverlay'),
+  assetLibrary: $('assetLibrary'),
 };
 
 const SEGMENTS = [
@@ -370,6 +400,34 @@ let selectedStyleId = 'auto';
 let rendering = false;
 let cancelRequested = false;
 let currentObjectUrl = null;
+
+const TIMELINE_TRACKS = [
+  { id: 'main', name: '主画面' },
+  { id: 'overlay', name: '叠加层' },
+];
+const TIMELINE_PX_PER_SECOND = 48;
+const timelineSources = new Map();
+const timelineAssets = [];
+const timelineAssetsById = new Map();
+const timelineSourceStages = new Map();
+const timeline = {
+  tracks: { main: [], overlay: [] },
+  selectedClipId: null,
+  activeTrack: 'main',
+  playhead: 0,
+  duration: 0,
+  project: { width: 1920, height: 1080, fps: 30 },
+  projectSet: false,
+  playing: false,
+  exporting: false,
+  cancelExport: false,
+};
+let timelineSourceCounter = 0;
+let timelineAssetCounter = 0;
+let timelineClipCounter = 0;
+let timelineResultUrl = null;
+let assetDragState = null;
+let timelinePlaybackToken = 0;
 
 function sleep(ms = 0) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1275,6 +1333,7 @@ function setBusy(busy) {
   els.buildPrompt.disabled = busy;
   els.cancelBtn.hidden = !busy;
   els.progress.hidden = !busy && !els.progress.dataset.keep;
+  updateTimelineButtons();
 }
 
 function updateProgress(percent, label) {
@@ -1361,8 +1420,987 @@ function showStoryboard(win, duration) {
   });
 }
 
+function roundTimelineTime(value) {
+  return Math.round(value * 100) / 100;
+}
+
+function truncateLabel(value, max = 18) {
+  const text = String(value || '').replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
+
+function setTimelineStatus(text, type = '') {
+  els.timelineStatus.textContent = text;
+  els.timelineStatus.className = 'status' + (type ? ' ' + type : '');
+}
+
+function normalizeTimelineScenes(rawScenes, duration) {
+  if (!Array.isArray(rawScenes)) return [];
+  const list = [];
+  rawScenes.forEach((scene) => {
+    const start = Number(scene && scene.start);
+    const end = Number(scene && scene.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return;
+    const safeStart = Math.max(0, start);
+    const safeEnd = Math.min(duration, end);
+    if (safeEnd - safeStart < 0.1) return;
+    list.push({
+      start: safeStart,
+      end: safeEnd,
+      text: String((scene && scene.text) || '').trim(),
+      visual: String((scene && scene.visual) || '').trim(),
+    });
+  });
+  return list.sort((a, b) => a.start - b.start);
+}
+
+async function captureFrameThumb(win, canvas, time, duration) {
+  try {
+    const renderFrame = win.renderFrame || (win.__video && win.__video.renderFrame);
+    if (typeof renderFrame === 'function') {
+      await renderFrame(Math.max(0, Math.min(time, Math.max(0, duration - 0.001))));
+    }
+    const thumb = document.createElement('canvas');
+    thumb.width = 320;
+    thumb.height = 180;
+    const ctx = thumb.getContext('2d');
+    ctx.drawImage(canvas, 0, 0, thumb.width, thumb.height);
+    return thumb.toDataURL('image/jpeg', 0.72);
+  } catch (err) {
+    return '';
+  }
+}
+
+async function registerRenderedSource({ code, cfg, duration, rawScenes, win, canvas, blob }) {
+  const sourceId = `src-${++timelineSourceCounter}`;
+  const source = {
+    id: sourceId,
+    html: code,
+    width: cfg.width,
+    height: cfg.height,
+    fps: cfg.fps,
+    duration,
+    scenes: normalizeTimelineScenes(rawScenes, duration),
+  };
+  timelineSources.set(sourceId, source);
+
+  const scenes = source.scenes;
+  const fullThumbTime = scenes.length ? (scenes[0].start + scenes[0].end) / 2 : duration / 2;
+  const fullThumb = await captureFrameThumb(win, canvas, fullThumbTime, duration);
+  const newAssets = [];
+  const fullAsset = {
+    id: `asset-${++timelineAssetCounter}`,
+    sourceId,
+    kind: 'full',
+    sceneIndex: null,
+    name: `整片 · ${truncateLabel(cfg.topic || '代码渲染', 18)}`,
+    sourceIn: 0,
+    duration,
+    thumbnail: fullThumb,
+    blobUrl: URL.createObjectURL(blob),
+    size: blob.size,
+    createdAt: Date.now(),
+  };
+  newAssets.push(fullAsset);
+
+  for (let i = 0; i < scenes.length; i++) {
+    const scene = scenes[i];
+    const thumb = await captureFrameThumb(win, canvas, (scene.start + scene.end) / 2, duration);
+    newAssets.push({
+      id: `asset-${++timelineAssetCounter}`,
+      sourceId,
+      kind: 'scene',
+      sceneIndex: i,
+      name: `分镜 ${i + 1} · ${truncateLabel(scene.text || scene.visual || '未命名', 18)}`,
+      sourceIn: scene.start,
+      duration: scene.end - scene.start,
+      thumbnail: thumb,
+      blobUrl: null,
+      size: null,
+      createdAt: Date.now(),
+    });
+  }
+
+  newAssets.forEach((asset) => {
+    timelineAssetsById.set(asset.id, asset);
+  });
+  timelineAssets.unshift(...newAssets);
+  renderAssetLibrary();
+  setTimelineStatus(`已加入素材库：整片 + ${scenes.length} 个分镜（共 ${newAssets.length} 个素材）。`, 'ok');
+  return { source, assets: newAssets };
+}
+
+function renderAssetLibrary() {
+  els.assetLibrary.textContent = '';
+  if (!timelineAssets.length) {
+    const empty = document.createElement('p');
+    empty.className = 'asset-empty';
+    empty.textContent = '还没有素材。先在上方渲染一次代码，整片和逐句分镜会出现在这里。';
+    els.assetLibrary.appendChild(empty);
+    return;
+  }
+
+  timelineAssets.forEach((asset) => {
+    const source = timelineSources.get(asset.sourceId);
+    const card = document.createElement('article');
+    card.className = 'asset-card';
+    card.dataset.assetId = asset.id;
+    card.title = asset.name;
+
+    const top = document.createElement('div');
+    top.className = 'asset-card-top';
+    const badge = document.createElement('span');
+    badge.className = 'asset-badge';
+    badge.textContent = asset.kind === 'full' ? '整片' : `分镜 ${asset.sceneIndex + 1}`;
+    const tools = document.createElement('div');
+    tools.className = 'asset-tools';
+    if (asset.kind === 'full' && asset.blobUrl) {
+      const dl = document.createElement('a');
+      dl.className = 'asset-download';
+      dl.href = asset.blobUrl;
+      dl.download = '口播整片.mp4';
+      dl.title = '下载整片 MP4';
+      dl.setAttribute('aria-label', `下载整片 ${asset.name}`);
+      dl.textContent = '⤓';
+      tools.appendChild(dl);
+    }
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'asset-delete';
+    del.textContent = '×';
+    del.title = '从素材库删除这个素材';
+    del.setAttribute('aria-label', `删除素材 ${asset.name}`);
+    del.addEventListener('click', (event) => {
+      event.stopPropagation();
+      removeAsset(asset.id);
+    });
+    tools.appendChild(del);
+    top.append(badge, tools);
+
+    const thumb = document.createElement('img');
+    thumb.className = 'asset-thumb';
+    thumb.alt = asset.name;
+    if (asset.thumbnail) thumb.src = asset.thumbnail;
+
+    const name = document.createElement('div');
+    name.className = 'asset-name';
+    name.textContent = asset.name;
+
+    const meta = document.createElement('div');
+    meta.className = 'asset-meta';
+    meta.textContent = `${asset.duration.toFixed(1)} 秒${source ? ` · ${source.width}×${source.height} @ ${source.fps}fps` : ''}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'asset-actions';
+    const handle = document.createElement('span');
+    handle.className = 'asset-handle';
+    handle.textContent = '⠿ 拖动';
+    handle.title = '拖到时间轴轨道上';
+    handle.addEventListener('pointerdown', (event) => startAssetDrag(event, asset));
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.textContent = '＋';
+    add.title = '追加到当前轨道末尾';
+    add.setAttribute('aria-label', `把素材 ${asset.name} 追加到当前轨道末尾`);
+    add.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const trackClips = timeline.tracks[timeline.activeTrack] || [];
+      const trackEnd = trackClips.reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0);
+      addClipFromAsset(asset.id, timeline.activeTrack, trackEnd);
+    });
+    actions.append(handle, add);
+
+    card.append(top, thumb, name, meta, actions);
+    els.assetLibrary.appendChild(card);
+  });
+}
+
+async function removeAsset(assetId) {
+  if (timeline.exporting) {
+    setTimelineStatus('正在导出时间轴，先等导出完成再删素材。', 'warn');
+    return;
+  }
+  const asset = timelineAssetsById.get(assetId);
+  if (!asset) return;
+  stopTimelinePlayback();
+  await waitForTimelinePreviewIdle();
+  if (timeline.exporting) return;
+  if (!timelineAssetsById.has(assetId)) return;
+  for (const trackId of Object.keys(timeline.tracks)) {
+    const clips = timeline.tracks[trackId];
+    for (let i = clips.length - 1; i >= 0; i--) {
+      if (clips[i].assetId !== assetId) continue;
+      if (timeline.selectedClipId === clips[i].id) timeline.selectedClipId = null;
+      clips.splice(i, 1);
+    }
+  }
+  timelineAssetsById.delete(assetId);
+  const index = timelineAssets.findIndex((item) => item.id === assetId);
+  if (index >= 0) timelineAssets.splice(index, 1);
+  if (asset.blobUrl) URL.revokeObjectURL(asset.blobUrl);
+
+  const sourceStillUsed = timelineAssets.some((item) => item.sourceId === asset.sourceId);
+  if (!sourceStillUsed) {
+    const record = timelineSourceStages.get(asset.sourceId);
+    if (record) {
+      record.disposed = true;
+      if (record.iframe) record.iframe.remove();
+      timelineSourceStages.delete(asset.sourceId);
+    }
+    timelineSources.delete(asset.sourceId);
+  }
+
+  recalcTimelineDuration();
+  renderAssetLibrary();
+  renderTimelineUI();
+  updateClipEditor();
+  updateTimelineReadout();
+  renderTimelinePreview();
+  setTimelineStatus(timelineAssets.length ? '素材已删除。' : '素材库为空：先在上方渲染一段代码。');
+}
+
+function ensureSourceStage(sourceId) {
+  const existing = timelineSourceStages.get(sourceId);
+  if (existing) return existing.readyPromise;
+  const source = timelineSources.get(sourceId);
+  if (!source) return Promise.reject(new Error('找不到素材源代码'));
+
+  const record = {
+    sourceId,
+    ready: false,
+    disposed: false,
+    error: null,
+    iframe: null,
+    canvas: null,
+    renderFrame: null,
+  };
+  record.readyPromise = (async () => {
+    const iframe = await loadStageFrame(source.html, source.width, source.height);
+    if (record.disposed) {
+      iframe.remove();
+      throw new Error('素材已删除');
+    }
+    record.iframe = iframe;
+    await waitForFonts(iframe);
+    await sleep(150);
+    if (record.disposed) {
+      iframe.remove();
+      throw new Error('素材已删除');
+    }
+    const win = iframe.contentWindow;
+    const doc = iframe.contentDocument;
+    if (!win || !doc) throw new Error('无法访问时间轴素材 iframe');
+    const renderFrame = win.renderFrame || (win.__video && win.__video.renderFrame);
+    let canvas = doc.getElementById('stage');
+    if (!canvas) canvas = doc.querySelector('canvas');
+    if (typeof renderFrame !== 'function') throw new Error('素材 HTML 缺少 renderFrame(t)');
+    if (!canvas || typeof canvas.getContext !== 'function') throw new Error('素材 HTML 缺少 canvas');
+    record.canvas = canvas;
+    record.renderFrame = renderFrame;
+    record.ready = true;
+    return record;
+  })().catch((err) => {
+    record.error = err;
+    if (record.iframe) record.iframe.remove();
+    record.iframe = null;
+    record.ready = false;
+    throw err;
+  });
+  timelineSourceStages.set(sourceId, record);
+  return record.readyPromise;
+}
+
+async function ensureTimelineStages() {
+  const sourceIds = new Set();
+  for (const clips of Object.values(timeline.tracks)) {
+    for (const clip of clips) {
+      const asset = timelineAssetsById.get(clip.assetId);
+      if (asset) sourceIds.add(asset.sourceId);
+    }
+  }
+  const results = await Promise.allSettled([...sourceIds].map((sourceId) => ensureSourceStage(sourceId)));
+  const failure = results.find((result) => result.status === 'rejected');
+  if (failure) throw failure.reason;
+}
+
+async function renderTimelineFrame(time, ctx, width, height) {
+  ctx.save();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, width, height);
+  for (const track of TIMELINE_TRACKS) {
+    const clips = [...timeline.tracks[track.id]].sort((a, b) => a.start - b.start);
+    for (const clip of clips) {
+      if (time < clip.start || time >= clip.start + clip.duration) continue;
+      const asset = timelineAssetsById.get(clip.assetId);
+      if (!asset) continue;
+      const source = timelineSources.get(asset.sourceId);
+      const record = timelineSourceStages.get(asset.sourceId);
+      if (!source || !record || !record.ready) continue;
+      const localTime = asset.sourceIn + clip.in + (time - clip.start);
+      const maxTime = Math.max(0, source.duration - 1 / Math.max(1, source.fps));
+      await record.renderFrame(Math.max(0, Math.min(localTime, maxTime)));
+      ctx.drawImage(record.canvas, 0, 0, width, height);
+    }
+  }
+  ctx.restore();
+}
+
+let timelinePreviewBusy = false;
+let timelinePreviewDirty = false;
+
+async function drawTimelinePreviewNow() {
+  const ctx = els.timelinePreview.getContext('2d');
+  const lastFrameTime = Math.max(0, timeline.duration - 1 / Math.max(1, timeline.project.fps));
+  const time = Math.min(timeline.playhead, lastFrameTime);
+  await renderTimelineFrame(time, ctx, els.timelinePreview.width, els.timelinePreview.height);
+}
+
+function renderTimelinePreview() {
+  if (timeline.exporting) return;
+  if (timelinePreviewBusy) {
+    timelinePreviewDirty = true;
+    return;
+  }
+  timelinePreviewBusy = true;
+  (async () => {
+    try {
+      do {
+        timelinePreviewDirty = false;
+        try {
+          await drawTimelinePreviewNow();
+        } catch (err) {
+          setTimelineStatus(`时间轴预览出错：${err && err.message ? err.message : err}`, 'error');
+        }
+      } while (timelinePreviewDirty);
+    } finally {
+      timelinePreviewBusy = false;
+      if (timelinePreviewDirty) renderTimelinePreview();
+    }
+  })();
+}
+
+async function waitForTimelinePreviewIdle() {
+  while (timelinePreviewBusy) await sleep(10);
+}
+
+function getTimelineDisplayDuration() {
+  return Math.max(20, Math.ceil((timeline.duration + 4) / 2) * 2);
+}
+
+function recalcTimelineDuration() {
+  let max = 0;
+  for (const clips of Object.values(timeline.tracks)) {
+    for (const clip of clips) max = Math.max(max, clip.start + clip.duration);
+  }
+  timeline.duration = Math.round(max * 1000) / 1000;
+  if (timeline.playhead > timeline.duration) timeline.playhead = timeline.duration;
+  if (timeline.duration === 0) {
+    timeline.projectSet = false;
+    timeline.project = { width: 1920, height: 1080, fps: 30 };
+  }
+}
+
+function updateTimelineReadout() {
+  const { width, height, fps } = timeline.project;
+  els.timelineReadout.textContent = `${timeline.playhead.toFixed(2)} / ${timeline.duration.toFixed(2)} 秒 · ${width}×${height} @ ${fps}fps`;
+}
+
+function updateTimelinePlayheadUI() {
+  els.timelinePlayhead.style.left = `${timeline.playhead * TIMELINE_PX_PER_SECOND}px`;
+  updateTimelineReadout();
+}
+
+function updateActiveTrackUI() {
+  [els.trackLabelMain, els.trackLabelOverlay].forEach((label) => {
+    const active = label.dataset.track === timeline.activeTrack;
+    label.classList.toggle('active', active);
+    label.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
+function setActiveTrack(trackId) {
+  if (!timeline.tracks[trackId]) return;
+  timeline.activeTrack = trackId;
+  updateActiveTrackUI();
+}
+
+function renderTimelineRuler() {
+  const display = getTimelineDisplayDuration();
+  const widthPx = display * TIMELINE_PX_PER_SECOND;
+  els.timelineContent.style.width = `${widthPx}px`;
+  els.timelineContent.style.setProperty('--timeline-sec', `${TIMELINE_PX_PER_SECOND}px`);
+  els.timelineRuler.textContent = '';
+  for (let t = 0; t <= display; t += 2) {
+    const tick = document.createElement('span');
+    tick.className = 'timeline-tick' + (t === 0 ? ' first' : '');
+    tick.style.left = `${t * TIMELINE_PX_PER_SECOND}px`;
+    tick.textContent = `${t}s`;
+    els.timelineRuler.appendChild(tick);
+  }
+  updateTimelinePlayheadUI();
+}
+
+function findClip(clipId) {
+  if (!clipId) return null;
+  for (const trackId of Object.keys(timeline.tracks)) {
+    const clip = timeline.tracks[trackId].find((item) => item.id === clipId);
+    if (clip) return { clip, trackId };
+  }
+  return null;
+}
+
+function updateSelectedClipClasses() {
+  els.timelineContent.querySelectorAll('.timeline-clip').forEach((el) => {
+    el.classList.toggle('selected', el.dataset.clipId === timeline.selectedClipId);
+  });
+}
+
+function updateClipEditor() {
+  const found = findClip(timeline.selectedClipId);
+  if (!found) {
+    els.timelineClipEditor.hidden = true;
+    return;
+  }
+  const { clip, trackId } = found;
+  const asset = timelineAssetsById.get(clip.assetId);
+  if (!asset) {
+    els.timelineClipEditor.hidden = true;
+    return;
+  }
+  els.timelineClipEditor.hidden = false;
+  els.clipEditorName.textContent = asset.name;
+  els.clipEditorName.title = asset.name;
+  els.clipStart.value = clip.start.toFixed(2);
+  els.clipSourceIn.value = clip.in.toFixed(2);
+  els.clipDuration.value = clip.duration.toFixed(2);
+  els.clipTrack.value = trackId;
+  els.clipSourceIn.max = Math.max(0, asset.duration - 0.02).toFixed(2);
+  els.clipDuration.max = Math.max(0.02, asset.duration - clip.in).toFixed(2);
+}
+
+function selectClip(clipId) {
+  const found = findClip(clipId);
+  if (!found) {
+    timeline.selectedClipId = null;
+    updateSelectedClipClasses();
+    updateClipEditor();
+    return;
+  }
+  timeline.selectedClipId = clipId;
+  timeline.activeTrack = found.trackId;
+  updateActiveTrackUI();
+  updateSelectedClipClasses();
+  updateClipEditor();
+}
+
+function renderTimelineLanes() {
+  for (const track of TIMELINE_TRACKS) {
+    const lane = track.id === 'main' ? els.timelineLaneMain : els.timelineLaneOverlay;
+    lane.textContent = '';
+    const clips = [...timeline.tracks[track.id]].sort((a, b) => a.start - b.start);
+    for (const clip of clips) {
+      const asset = timelineAssetsById.get(clip.assetId);
+      if (!asset) continue;
+      const el = document.createElement('div');
+      el.className = 'timeline-clip' + (clip.id === timeline.selectedClipId ? ' selected' : '');
+      el.dataset.clipId = clip.id;
+      el.style.left = `${clip.start * TIMELINE_PX_PER_SECOND}px`;
+      el.style.width = `${Math.max(26, clip.duration * TIMELINE_PX_PER_SECOND)}px`;
+      el.title = asset.name;
+      const label = document.createElement('span');
+      label.className = 'clip-label';
+      label.textContent = asset.name;
+      const meta = document.createElement('span');
+      meta.className = 'clip-meta';
+      meta.textContent = `${clip.start.toFixed(1)}s · ${clip.duration.toFixed(1)}s`;
+      el.append(label, meta);
+      el.addEventListener('pointerdown', (event) => startClipDrag(event, clip.id));
+      lane.appendChild(el);
+    }
+  }
+}
+
+function updateTimelineButtons() {
+  const hasClips = timeline.duration > 0;
+  const busy = timeline.exporting || rendering;
+  els.timelinePlay.disabled = !hasClips || busy || timeline.playing;
+  els.timelineStop.hidden = !timeline.playing;
+  els.timelineStop.disabled = !timeline.playing;
+  els.timelineExport.disabled = !hasClips || busy || timeline.playing;
+  els.timelineClear.disabled = !hasClips || timeline.exporting;
+}
+
+function renderTimelineUI() {
+  updateActiveTrackUI();
+  renderTimelineRuler();
+  renderTimelineLanes();
+  updateTimelinePlayheadUI();
+  updateTimelineButtons();
+  updateClipEditor();
+}
+
+function applyClipEdit() {
+  if (timeline.exporting) return;
+  const found = findClip(timeline.selectedClipId);
+  if (!found) return;
+  const { clip, trackId } = found;
+  const asset = timelineAssetsById.get(clip.assetId);
+  if (!asset) return;
+  const start = Number(els.clipStart.value);
+  const inPoint = Number(els.clipSourceIn.value);
+  const duration = Number(els.clipDuration.value);
+  const newTrackId = els.clipTrack.value;
+  if (!Number.isFinite(start) || start < 0) {
+    setTimelineStatus('开始时间必须大于等于 0。', 'error');
+    return;
+  }
+  if (!Number.isFinite(inPoint) || inPoint < 0) {
+    setTimelineStatus('素材入点必须大于等于 0。', 'error');
+    return;
+  }
+  if (!Number.isFinite(duration) || duration <= 0) {
+    setTimelineStatus('时长必须大于 0。', 'error');
+    return;
+  }
+  if (inPoint + duration > asset.duration + 0.02) {
+    setTimelineStatus(`素材入点 + 时长不能超过素材长度 ${asset.duration.toFixed(2)} 秒。`, 'error');
+    return;
+  }
+  if (!timeline.tracks[newTrackId]) {
+    setTimelineStatus('轨道选择无效。', 'error');
+    return;
+  }
+  stopTimelinePlayback();
+  clip.start = roundTimelineTime(start);
+  clip.in = roundTimelineTime(Math.min(inPoint, asset.duration - 0.01));
+  clip.duration = roundTimelineTime(Math.min(duration, asset.duration - clip.in));
+  if (newTrackId !== trackId) {
+    timeline.tracks[trackId] = timeline.tracks[trackId].filter((item) => item.id !== clip.id);
+    timeline.tracks[newTrackId].push(clip);
+  }
+  timeline.activeTrack = newTrackId;
+  recalcTimelineDuration();
+  renderTimelineUI();
+  updateTimelineReadout();
+  renderTimelinePreview();
+  setTimelineStatus('片段已更新。', 'ok');
+}
+
+function deleteSelectedClip() {
+  if (timeline.exporting) return;
+  const found = findClip(timeline.selectedClipId);
+  if (!found) return;
+  stopTimelinePlayback();
+  timeline.tracks[found.trackId] = timeline.tracks[found.trackId].filter((item) => item.id !== found.clip.id);
+  timeline.selectedClipId = null;
+  recalcTimelineDuration();
+  renderTimelineUI();
+  updateTimelineReadout();
+  renderTimelinePreview();
+  setTimelineStatus('片段已删除。', 'ok');
+}
+
+function addClipFromAsset(assetId, trackId, startTime) {
+  if (timeline.exporting) {
+    setTimelineStatus('正在导出时间轴，先等导出完成。', 'warn');
+    return null;
+  }
+  const asset = timelineAssetsById.get(assetId);
+  const source = asset && timelineSources.get(asset.sourceId);
+  if (!asset || !source) {
+    setTimelineStatus('找不到这个素材。', 'error');
+    return null;
+  }
+  stopTimelinePlayback();
+  const targetTrack = timeline.tracks[trackId] ? trackId : 'main';
+  if (!timeline.projectSet) {
+    timeline.project = { width: source.width, height: source.height, fps: source.fps };
+    timeline.projectSet = true;
+  }
+  const startPoint = Number.isFinite(startTime) ? Math.max(0, startTime) : timeline.playhead;
+  const clip = {
+    id: `clip-${++timelineClipCounter}`,
+    assetId,
+    trackId: targetTrack,
+    start: roundTimelineTime(startPoint) || 0,
+    in: 0,
+    duration: roundTimelineTime(asset.duration),
+  };
+  timeline.tracks[targetTrack].push(clip);
+  timeline.selectedClipId = clip.id;
+  timeline.activeTrack = targetTrack;
+  timeline.playhead = roundTimelineTime(clip.start);
+  recalcTimelineDuration();
+  updateActiveTrackUI();
+  renderTimelineUI();
+  updateTimelineReadout();
+  setTimelineStatus('正在加载素材舞台…');
+  renderTimelinePreview();
+  ensureSourceStage(source.id)
+    .then(() => {
+      renderTimelinePreview();
+      updateTimelineButtons();
+      setTimelineStatus(`已添加：${asset.name}。`, 'ok');
+    })
+    .catch((err) => {
+      setTimelineStatus(`素材舞台加载失败：${err && err.message ? err.message : err}`, 'error');
+    });
+  return clip;
+}
+
+function startClipDrag(event, clipId) {
+  if (timeline.exporting) return;
+  if (event.button !== undefined && event.button !== 0) return;
+  const found = findClip(clipId);
+  if (!found) return;
+  event.preventDefault();
+  event.stopPropagation();
+  stopTimelinePlayback();
+  selectClip(clipId);
+  const { clip } = found;
+  const el = event.currentTarget;
+  const startX = event.clientX;
+  const startAt = clip.start;
+  const pointerId = event.pointerId;
+  let moved = false;
+
+  const onMove = (moveEvent) => {
+    if (moveEvent.pointerId !== pointerId) return;
+    const dx = moveEvent.clientX - startX;
+    if (Math.abs(dx) < 2) return;
+    moved = true;
+    const next = Math.max(0, roundTimelineTime(startAt + dx / TIMELINE_PX_PER_SECOND));
+    clip.start = next;
+    el.style.left = `${next * TIMELINE_PX_PER_SECOND}px`;
+  };
+  const onEnd = (endEvent) => {
+    if (endEvent.pointerId !== pointerId) return;
+    el.removeEventListener('pointermove', onMove);
+    el.removeEventListener('pointerup', onEnd);
+    el.removeEventListener('pointercancel', onEnd);
+    try {
+      el.releasePointerCapture(pointerId);
+    } catch (err) {
+      // ignore
+    }
+    if (moved) {
+      recalcTimelineDuration();
+      renderTimelineUI();
+      updateTimelineReadout();
+      renderTimelinePreview();
+      setTimelineStatus('片段位置已更新。', 'ok');
+    }
+  };
+  el.setPointerCapture?.(pointerId);
+  el.addEventListener('pointermove', onMove);
+  el.addEventListener('pointerup', onEnd);
+  el.addEventListener('pointercancel', onEnd);
+}
+
+function startRulerScrub(event) {
+  if (timeline.exporting) return;
+  if (event.button !== undefined && event.button !== 0) return;
+  if (timeline.duration <= 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  stopTimelinePlayback();
+  const pointerId = event.pointerId;
+  const rect = els.timelineRuler.getBoundingClientRect();
+  const update = (moveEvent) => {
+    if (moveEvent.pointerId !== pointerId) return;
+    const time = Math.max(0, Math.min(timeline.duration, (moveEvent.clientX - rect.left) / TIMELINE_PX_PER_SECOND));
+    timeline.playhead = time;
+    updateTimelinePlayheadUI();
+    renderTimelinePreview();
+  };
+  const end = (endEvent) => {
+    if (endEvent.pointerId !== pointerId) return;
+    window.removeEventListener('pointermove', update);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+  };
+  window.addEventListener('pointermove', update);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+  update(event);
+}
+
+function startAssetDrag(event, asset) {
+  if (timeline.exporting) return;
+  if (assetDragState || (event.button !== undefined && event.button !== 0)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  stopTimelinePlayback();
+  assetDragState = {
+    assetId: asset.id,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    moved: false,
+    ghost: null,
+    lane: null,
+  };
+
+  const onMove = (moveEvent) => {
+    const drag = assetDragState;
+    if (!drag || moveEvent.pointerId !== drag.pointerId) return;
+    const dx = moveEvent.clientX - drag.startX;
+    const dy = moveEvent.clientY - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      const ghost = document.createElement('div');
+      ghost.className = 'asset-drag-ghost';
+      ghost.textContent = asset.name;
+      document.body.appendChild(ghost);
+      drag.ghost = ghost;
+      document.body.classList.add('asset-dragging');
+    }
+    drag.ghost.style.left = `${moveEvent.clientX + 12}px`;
+    drag.ghost.style.top = `${moveEvent.clientY + 12}px`;
+    const target = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+    const lane = target ? target.closest('.timeline-lane') : null;
+    if (drag.lane && drag.lane !== lane) drag.lane.classList.remove('drop-target');
+    if (lane) lane.classList.add('drop-target');
+    drag.lane = lane;
+  };
+
+  const onEnd = (endEvent) => {
+    const drag = assetDragState;
+    if (!drag || endEvent.pointerId !== drag.pointerId) return;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onEnd);
+    window.removeEventListener('pointercancel', onEnd);
+    if (drag.lane) drag.lane.classList.remove('drop-target');
+    document.body.classList.remove('asset-dragging');
+    if (drag.ghost) drag.ghost.remove();
+    if (endEvent.type === 'pointerup' && drag.moved) {
+      const target = document.elementFromPoint(endEvent.clientX, endEvent.clientY);
+      const lane = target ? target.closest('.timeline-lane') : drag.lane;
+      if (lane) {
+        const rect = lane.getBoundingClientRect();
+        const start = Math.max(0, (endEvent.clientX - rect.left) / TIMELINE_PX_PER_SECOND);
+        assetDragState = null;
+        addClipFromAsset(drag.assetId, lane.dataset.track, start);
+        return;
+      }
+    }
+    assetDragState = null;
+  };
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onEnd);
+  window.addEventListener('pointercancel', onEnd);
+}
+
+function stopTimelinePlayback() {
+  if (!timeline.playing) return;
+  timeline.playing = false;
+  timelinePlaybackToken++;
+  updateTimelineButtons();
+}
+
+async function startTimelinePlayback() {
+  if (timeline.playing || timeline.exporting) return;
+  if (rendering) {
+    setTimelineStatus('正在渲染代码，稍后再播放时间轴。', 'warn');
+    return;
+  }
+  if (timeline.duration <= 0) {
+    setTimelineStatus('时间轴还是空的，先把素材加到轨道。', 'warn');
+    return;
+  }
+  if (timeline.playhead >= timeline.duration - 0.001) timeline.playhead = 0;
+  timeline.playing = true;
+  const token = ++timelinePlaybackToken;
+  updateTimelineButtons();
+  setTimelineStatus('正在准备素材舞台…');
+  try {
+    await ensureTimelineStages();
+  } catch (err) {
+    if (token === timelinePlaybackToken) {
+      timeline.playing = false;
+      updateTimelineButtons();
+      setTimelineStatus(`播放准备失败：${err && err.message ? err.message : err}`, 'error');
+    }
+    return;
+  }
+  if (!timeline.playing || token !== timelinePlaybackToken) return;
+
+  const startAt = timeline.playhead;
+  const startNow = performance.now();
+  setTimelineStatus('播放中…');
+  const loop = () => {
+    if (!timeline.playing || token !== timelinePlaybackToken) return;
+    const elapsed = (performance.now() - startNow) / 1000;
+    timeline.playhead = Math.min(timeline.duration, startAt + elapsed);
+    updateTimelinePlayheadUI();
+    renderTimelinePreview();
+    if (timeline.playhead >= timeline.duration - 0.0001) {
+      stopTimelinePlayback();
+      setTimelineStatus('播放结束。');
+      return;
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+
+function clearTimeline() {
+  if (timeline.exporting) return;
+  stopTimelinePlayback();
+  timeline.tracks.main = [];
+  timeline.tracks.overlay = [];
+  timeline.selectedClipId = null;
+  timeline.activeTrack = 'main';
+  timeline.playhead = 0;
+  recalcTimelineDuration();
+  renderTimelineUI();
+  updateTimelineReadout();
+  renderTimelinePreview();
+  setTimelineStatus('时间轴已清空，素材还在素材库。');
+}
+
+async function exportTimeline() {
+  if (timeline.exporting) return;
+  if (rendering) {
+    setTimelineStatus('正在渲染上面的代码，等渲染结束后再导出时间轴。', 'warn');
+    return;
+  }
+  if (timeline.duration <= 0) {
+    setTimelineStatus('时间轴还是空的，先把素材加到轨道。', 'warn');
+    return;
+  }
+  if (!window.isSecureContext) {
+    setTimelineStatus('WebCodecs 需要 HTTPS 或 localhost 环境。', 'error');
+    return;
+  }
+  if (!('VideoEncoder' in window)) {
+    setTimelineStatus('这个浏览器不支持 WebCodecs，无法导出时间轴。', 'error');
+    return;
+  }
+
+  stopTimelinePlayback();
+  timeline.exporting = true;
+  els.timelineCard.classList.add('is-exporting');
+  els.timelineProgress.hidden = false;
+  els.timelineProgress.value = 0;
+  updateTimelineButtons();
+  setTimelineStatus('正在准备时间轴素材…');
+
+  let encoder = null;
+  let muxer = null;
+  let succeeded = false;
+  try {
+    await ensureTimelineStages();
+    await waitForTimelinePreviewIdle();
+    const { width, height, fps } = timeline.project;
+    const duration = timeline.duration;
+    const bitrate = Math.round(Math.min(10000000, Math.max(1500000, width * height * fps * 0.08)));
+    const chosen = await pickCodec(width, height, fps, bitrate);
+    const totalFrames = Math.max(1, Math.round(duration * fps));
+
+    muxer = new Muxer({
+      target: new ArrayBufferTarget(),
+      video: { codec: chosen.muxer, width, height, frameRate: fps },
+      fastStart: 'in-memory',
+    });
+    let encodeError = null;
+    encoder = new VideoEncoder({
+      output: (chunk, meta) => {
+        try {
+          muxer.addVideoChunk(chunk, meta);
+        } catch (err) {
+          encodeError = err;
+        }
+      },
+      error: (err) => {
+        encodeError = err;
+      },
+    });
+    encoder.configure(chosen.config);
+
+    const composite = document.createElement('canvas');
+    composite.width = width;
+    composite.height = height;
+    const ctx = composite.getContext('2d');
+    setTimelineStatus(`开始导出时间轴：${duration.toFixed(2)} 秒，${totalFrames} 帧，${width}×${height} @ ${fps}fps`);
+
+    for (let i = 0; i < totalFrames; i++) {
+      if (timeline.cancelExport) throw new Error('已取消导出');
+      if (encodeError) throw encodeError;
+      const t = i / fps;
+      await renderTimelineFrame(t, ctx, width, height);
+      const videoFrame = new VideoFrame(composite, {
+        timestamp: Math.round(i * 1e6 / fps),
+        duration: Math.round(1e6 / fps),
+      });
+      encoder.encode(videoFrame, { keyFrame: i % (fps * 2) === 0 });
+      videoFrame.close();
+      while (encoder.encodeQueueSize > 6) {
+        if (timeline.cancelExport) throw new Error('已取消导出');
+        if (encodeError) throw encodeError;
+        await sleep(1);
+      }
+      if (i % 5 === 0 || i === totalFrames - 1) {
+        const pct = Math.round((i + 1) / totalFrames * 100);
+        els.timelineProgress.value = pct;
+        if (i % 10 === 0 || i === totalFrames - 1) {
+          setTimelineStatus(`时间轴导出中：${i + 1} / ${totalFrames} 帧（${pct}%）`);
+        }
+        await sleep(0);
+      }
+    }
+
+    setTimelineStatus('正在收尾：冲刷编码器并封装 MP4…');
+    await encoder.flush();
+    if (encodeError) throw encodeError;
+    encoder.close();
+    encoder = null;
+    muxer.finalize();
+    const buffer = muxer.target.buffer;
+    if (!buffer) throw new Error('MP4 封装失败：没有拿到视频数据。');
+
+    const blob = new Blob([buffer], { type: 'video/mp4' });
+    if (timelineResultUrl) URL.revokeObjectURL(timelineResultUrl);
+    timelineResultUrl = URL.createObjectURL(blob);
+    els.timelineVideo.src = timelineResultUrl;
+    els.timelineVideo.load();
+    els.timelineDownload.href = timelineResultUrl;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    els.timelineDownload.download = `剪辑-${width}x${height}-${stamp}.mp4`;
+    els.timelineSizeHint.textContent = `${(blob.size / 1024 / 1024).toFixed(2)} MB · ${duration.toFixed(2)} 秒`;
+    els.timelineResult.hidden = false;
+    els.timelineProgress.value = 100;
+    succeeded = true;
+    setTimelineStatus(`时间轴导出完成：${duration.toFixed(2)} 秒 · ${width}×${height} @ ${fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。`, 'ok');
+  } catch (err) {
+    if (String(err && err.message).includes('已取消导出')) {
+      setTimelineStatus('已取消导出。', 'warn');
+    } else {
+      console.error(err);
+      setTimelineStatus(`时间轴导出失败：${err && err.message ? err.message : err}`, 'error');
+    }
+    if (encoder) {
+      try { encoder.close(); } catch (closeErr) { /* ignore */ }
+    }
+  } finally {
+    timeline.exporting = false;
+    timeline.cancelExport = false;
+    els.timelineCard.classList.remove('is-exporting');
+    if (!succeeded) els.timelineProgress.hidden = true;
+    updateTimelineButtons();
+    renderTimelinePreview();
+  }
+}
+
 async function startRender() {
   if (rendering) return;
+  if (timeline.exporting) {
+    setStatus('正在导出时间轴，等导出结束后再渲染代码。', 'warn');
+    return;
+  }
+  stopTimelinePlayback();
   const cfg = getConfig();
   const code = els.code.value.trim();
 
@@ -1431,6 +2469,12 @@ async function startRender() {
       setStatus('注意：代码里的 __video.duration 不是有效数字，已按页面设置时长渲染。', 'warn');
     }
 
+    let rawScenes = [];
+    try {
+      rawScenes = win.__video && Array.isArray(win.__video.scenes) ? win.__video.scenes : [];
+    } catch (err) {
+      rawScenes = [];
+    }
     showStoryboard(win, duration);
 
     const bitrate = Math.round(Math.min(10000000, Math.max(1500000, cfg.width * cfg.height * cfg.fps * 0.08)));
@@ -1512,6 +2556,13 @@ async function startRender() {
     els.result.hidden = false;
     els.progress.value = 100;
     setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。可以先预览，再点下载。`, 'ok');
+    try {
+      const registered = await registerRenderedSource({ code, cfg, duration, rawScenes, win, canvas, blob });
+      setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。已加入素材库（整片 + ${registered.source.scenes.length} 个分镜）。可以先预览，再点下载。`, 'ok');
+    } catch (assetErr) {
+      console.error(assetErr);
+      setStatus(`完成：${duration} 秒，但加入素材库失败：${assetErr && assetErr.message ? assetErr.message : assetErr}`, 'warn');
+    }
   } catch (err) {
     if (String(err && err.message).includes('已取消渲染')) {
       setStatus('已取消渲染。', 'warn');
@@ -1564,6 +2615,36 @@ els.cancelBtn.addEventListener('click', () => {
   cancelRequested = true;
   setStatus('正在取消，请稍等…', 'warn');
 });
+els.timelinePlay.addEventListener('click', startTimelinePlayback);
+els.timelineStop.addEventListener('click', () => {
+  stopTimelinePlayback();
+  setTimelineStatus('已停止播放。');
+});
+els.timelineExport.addEventListener('click', exportTimeline);
+els.timelineClear.addEventListener('click', clearTimeline);
+els.clipApply.addEventListener('click', applyClipEdit);
+els.clipDelete.addEventListener('click', deleteSelectedClip);
+els.timelineRuler.addEventListener('pointerdown', startRulerScrub);
+
+[els.trackLabelMain, els.trackLabelOverlay].forEach((label) => {
+  label.addEventListener('click', () => setActiveTrack(label.dataset.track));
+});
+
+[els.timelineLaneMain, els.timelineLaneOverlay].forEach((lane) => {
+  lane.addEventListener('pointerdown', (event) => {
+    if (timeline.exporting) return;
+    if (event.target.closest('.timeline-clip')) return;
+    if (event.button !== undefined && event.button !== 0) return;
+    setActiveTrack(lane.dataset.track);
+    if (timeline.duration <= 0) return;
+    stopTimelinePlayback();
+    const rect = lane.getBoundingClientRect();
+    const time = Math.max(0, Math.min(timeline.duration, (event.clientX - rect.left) / TIMELINE_PX_PER_SECOND));
+    timeline.playhead = time;
+    updateTimelinePlayheadUI();
+    renderTimelinePreview();
+  });
+});
 
 els.duration.addEventListener('change', () => {
   const v = Number(els.duration.value);
@@ -1574,4 +2655,6 @@ els.duration.addEventListener('change', () => {
 // 初始化示例值
 renderStyleCards();
 buildPrompt();
+renderAssetLibrary();
+renderTimelineUI();
 checkEnvironment();
