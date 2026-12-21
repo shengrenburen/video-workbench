@@ -10,6 +10,7 @@ const els = {
   style: $('style'),
   styleGrid: $('styleGrid'),
   styleHint: $('styleHint'),
+  shotCards: $('shotCards'),
   resolution: $('resolution'),
   fps: $('fps'),
   buildPrompt: $('buildPrompt'),
@@ -60,26 +61,23 @@ const els = {
   trackLabelMain: $('trackLabelMain'),
   trackLabelOverlay: $('trackLabelOverlay'),
   assetLibrary: $('assetLibrary'),
+  reviewEmpty: $('reviewEmpty'),
+  reviewContent: $('reviewContent'),
+  reviewHook: $('reviewHook'),
+  reviewRhythm: $('reviewRhythm'),
+  reviewMapping: $('reviewMapping'),
+  reviewScenes: $('reviewScenes'),
+  copyReview: $('copyReview'),
+  copyReviewHint: $('copyReviewHint'),
 };
 
 const SEGMENTS = [
-  { name: '起手', pct: 0.15, prompt: '用“你”的口吻写他此刻正在做的事（拆成 1–2 句短句）。' },
-  { name: '常识地基', pct: 0.18, prompt: '说一句他本来就知道的常识（拆成 1–2 句短句）。' },
-  { name: '唯一反转', pct: 0.18, prompt: '全片唯一一次认知转折，能被观众用自己的话复述（拆成 1–2 句短句）。' },
-  { name: '动作', pct: 0.22, prompt: '只给一个动作（拆成 1–2 句短句，动作本身只能有一个）。' },
-  { name: '一句实证', pct: 0.12, prompt: '以“我试过”开头，最多一句，不展开经过。' },
-  { name: '收尾问句', pct: 0.15, prompt: '用他自己的原话提一个问题，不反问、不感叹、不替他回答。' },
-];
-
-const HARD_RULES = [
-  '起手用观众自己的口吻写他已经在做的事，主语是“你”，不写“我做过什么”。',
-  '全片只允许一次认知转折，转折句必须能被观众用自己的话复述。',
-  '不出现任何结果数字、版本号、文件名、项目内部术语与工具名。',
-  '实证最多一句，用“我试过”起头，不得展开成经过。',
-  '全片“我”字只允许出现在“我试过”那一句。',
-  '转折词（其实 / 只是 / 不是……而是）全片只允许出现一处。',
-  '动作段只给一个动作，不出现“第一、第二”这类分点。',
-  '收尾必须是一个问句；问句后不出现“你觉得呢 / 你学会了吗 / 下期见”，且问句之后画面静止 2 秒。',
+  { name: '起手', pct: 0.15, prompt: '用“你”的口吻写他正在做的事（1–2 句）。' },
+  { name: '常识地基', pct: 0.18, prompt: '说一句他本来就知道的常识（1–2 句）。' },
+  { name: '唯一反转', pct: 0.18, prompt: '全片唯一一次认知转折，能被他复述（1–2 句）。' },
+  { name: '动作', pct: 0.22, prompt: '只给一个动作（1–2 句）。' },
+  { name: '一句实证', pct: 0.12, prompt: '以“我试过”起头，最多一句。' },
+  { name: '收尾问句', pct: 0.15, prompt: '用他的原话提问，不替他回答。' },
 ];
 
 const STYLE_PRESETS = [
@@ -395,6 +393,70 @@ const STYLE_PRESETS = [
   },
 ];
 
+const SHOT_CARDS = [
+  {
+    id: 'hook-open',
+    name: '开场钩子',
+    when: '第 1 句 / 前 3 秒',
+    prompt: '首帧出主体，0.3–0.5 秒轻推近或弹入；前 3 秒不换场，别用 Logo、标题、空镜。',
+  },
+  {
+    id: 'person-action',
+    name: '人物动作',
+    when: '“你 / 他”正在做的事、动作段',
+    prompt: '完整人物或手做一个具体动作并给出结果；优先 Lucide / Tabler 轮廓，手不要方块拼。',
+  },
+  {
+    id: 'metaphor-object',
+    name: '比喻物件',
+    when: '抽象概念、反转句',
+    prompt: '抽象词换成具体物件或小实验（大脑/栏杆/杯子/开关），用状态变化说明因果。',
+  },
+  {
+    id: 'timeline-step',
+    name: '时间 / 步骤',
+    when: '时间流逝、先后步骤',
+    prompt: '时钟/日历/时间线逐格推进；当前节点高亮，数字和指针用缓动。',
+  },
+  {
+    id: 'before-after',
+    name: '前后对比',
+    when: '开始 / 拖延、前 / 后、旧 / 新',
+    prompt: '左右或上下放同一主体的两个状态，中间用箭头/滑块连接；先出对比框架。',
+  },
+  {
+    id: 'spotlight-detail',
+    name: '局部放大',
+    when: '关键细节、证据、容易忽略的点',
+    prompt: '先全景，再用聚光圈/放大镜/推近看一个细节；放大 1.5–2 倍，一屏只强调一点。',
+  },
+  {
+    id: 'flow-reveal',
+    name: '因果流程',
+    when: '因为……所以……、两步因果',
+    prompt: '2–4 个节点用箭头按因果逐个出现；当前节点高亮，前面的变淡。',
+  },
+  {
+    id: 'card-stack',
+    name: '要点堆叠',
+    when: '多个理由、清单、并列',
+    prompt: '3–5 张卡依次堆叠或扇形展开，每张一句短要点；别遮住文字。',
+  },
+  {
+    id: 'quote-focus',
+    name: '金句放大',
+    when: '反转、结论、收尾问句',
+    prompt: '一句关键判断居中，关键词用强调色/下划线；背景安静。',
+  },
+  {
+    id: 'camera-push',
+    name: '慢推近',
+    when: '情绪、沉浸、长句',
+    prompt: '主体持续在画面中，镜头缓慢推近（约 1.0→1.04 倍）或平移，速度稳定。',
+  },
+];
+
+
 let selectedStyleId = 'auto';
 
 let rendering = false;
@@ -517,6 +579,32 @@ function renderStyleCards() {
   updateStyleHint();
 }
 
+function renderShotCards() {
+  if (!els.shotCards) return;
+  els.shotCards.textContent = '';
+  SHOT_CARDS.forEach((card) => {
+    const item = document.createElement('div');
+    item.className = 'shot-card';
+    const head = document.createElement('div');
+    head.className = 'shot-card-head';
+    const name = document.createElement('span');
+    name.className = 'shot-name';
+    name.textContent = card.name;
+    const id = document.createElement('code');
+    id.className = 'shot-id';
+    id.textContent = card.id;
+    head.append(name, id);
+    const when = document.createElement('div');
+    when.className = 'shot-when';
+    when.textContent = card.when;
+    const motion = document.createElement('div');
+    motion.className = 'shot-motion';
+    motion.textContent = card.prompt;
+    item.append(head, when, motion);
+    els.shotCards.appendChild(item);
+  });
+}
+
 function segmentSeconds(duration) {
   let elapsed = 0;
   const result = [];
@@ -554,63 +642,48 @@ function buildPrompt() {
     if (customStyle) styleLines.push(`额外风格补充（在不破坏模板的前提下）：${customStyle}。`);
   }
 
+  const shotLines = SHOT_CARDS.map((card) => `- ${card.id}（${card.name}）：${card.prompt}`).join('\n');
   const lines = [
     `用代码从零做一条 ${cfg.duration} 秒的口播短片，讲「${cfg.topic}」；说给「${cfg.audience}」听，他此刻卡在「${cfg.stuck}」。`,
     ...styleLines,
     '',
-    '【第一原则：字幕是时间轴，画面要解释概念】',
-    '一句口播 = 一个独立场景。字幕每换一句，画面必须换成专门解释这一句的视觉；禁止同一套通用动画从片头跑到片尾、只换底部字幕。',
-    '每个场景的画面都要从这句话里长出来：把句子里的核心名词、动作、因果、对比、数字，做成能让观众一眼看懂的东西（示意图、仿真界面、物件、小实验、对比图等）。观众不看字幕，也能大致猜到这一句在说什么。',
-    '例：句子说“十分钟过去，杯子已经洗了”，画面就该出现时钟和杯子；说“大脑在躲开开始”，就要画出一个一眼能认出的大脑。不要整段只用同一条光带或粒子动画，也不要拿两个椭圆拼成大脑。',
-    '遇到具体形象（大脑、杯子、时钟、键盘、人物、动物等）必须画到一眼能认出：要有标志性轮廓和关键结构，不能只是两三个几何图形拼起来；文字标签只能辅助，不能代替形状。',
-    '手、人物这类容易画坏的形象，优先用完整的开源图标轮廓（如 Lucide / Tabler 的线性图标）；手不要用两个方块加一个指甲盖。实在画不好手，就换成抹布、光标或正在被操作的东西来承担这个动作。',
-    '每屏至少一个非文字视觉主体；画面上的字宁少勿多，完整句子只放底部字幕，画面内最多 5 个文字元素。',
-    '相邻两屏的构图或视觉主语必须变化；一屏不要把内容全部提前铺满，元素要随语义逐个出现。',
+    '【只验收三件事】',
+    '1. 钩子：前 3 秒。第 1 句 + 第一镜要有看下去的理由（问题、反差、结果或具体动作）；第一帧就出主体，不要 Logo、标题页、空镜。',
+    '2. 节奏：按下面六段时间和约 4–4.5 字/秒；单句 ≤24 字，单镜 2–8 秒；超过会被体检标出，优先删字不动结构。',
+    '3. 画面对应：一句 = 一个场景 + 一张镜头卡；画面要解释这句，不看字幕也能猜出意思；具体形象要一眼能认出。',
     '',
-    '【动作：必须流畅，不能抽搐】',
-    '所有位移、缩放、旋转、透明度变化都要经过缓动或弹簧，不要匀速硬走，不要在相邻帧突然换方向、跳位置或闪一下。',
-    '页面会自动注入 window.VideoMotion，直接用这套开源缓动/弹簧工具，不要再引入别的动画库：',
-    '· 插值：VideoMotion.interpolate(t, [开始秒, 结束秒], [起始值, 结束值], VideoMotion.easeInOutCubic)',
-    '· 弹簧：VideoMotion.spring(本地秒, VideoMotion.Springs.Smooth)（会轻微过冲，适合 pop / 强调；透明度请用 interpolate 或 clamp）',
-    '· 缓动可选：linear、easeOutCubic、easeInOutCubic、easeOutQuint、easeOutBack、easeInOutSine 等。',
-    '· 进场动效 0.25–0.45 秒（位移 + 透明度 + 轻微缩放），同场景相邻元素错开至少 0.12 秒；持续动效幅度要小；强调用短促 spring。',
-    '· 禁止 Math.random() 生成每帧随机值（需要随机时用固定种子或提前算好）；禁止 CSS animation/transition、requestAnimationFrame、setInterval、setTimeout、Date.now()。',
-    '· 运动坐标用浮点数，不要四舍五入到整数像素；不要每帧重新随机形状或位置。',
-    '',
-    '【画面规格】',
-    `16:9，${cfg.width}×${cfg.height}，${cfg.fps}fps。画面、字幕、图形全部由 Canvas 2D 代码逐帧绘制，不使用外部视频素材。第一版不生成音频。成片时长必须为 ${cfg.duration} 秒。`,
-    '',
-    '【口播脚本：固定六段，顺序不能动，全片只讲这一件事】',
-    `全文 ${minWords}–${maxWords} 字；按约 4.2 字/秒估算，每句不超过 24 字。`,
-    '建议全片 12–24 句，每句对应一个画面；每段 1–4 句。',
+    '【口播：固定六段，顺序不动，只讲这一件事】',
+    `全文 ${minWords}–${maxWords} 字；建议 12–24 句，每段 1–4 句。`,
     segmentLines,
     '',
-    '【口播硬约束：八条，逐条验收，违反任一条即返工】',
-    ...HARD_RULES.map((rule, i) => `${['一', '二', '三', '四', '五', '六', '七', '八'][i]}、${rule}`),
+    '【SHOTBOOK：每句一张镜头卡】',
+    '写代码前先想清：这句讲什么、画面主体是什么、选哪张卡。放进代码：',
+    'window.__video.scenes = [{ start: 0, end: 2, text: "字幕原文", visual: "主体 + 它怎么解释这句", shot: "hook-open" }, ...]',
+    'shot 填下面卡库的 id；第 1 句必须用 hook-open。同一张卡可复用，但画面/动作要变。',
+    'scenes 覆盖 0 到全片时长，不重叠、不空洞；visual 要具体。段内按句字数比例切分，句间留 0.2–0.4 秒停顿。',
+    shotLines,
     '',
-    '【逐句分镜表（必须做）】',
-    '写代码前先逐句想清楚：这一句要让观众看到什么？画面主体是什么？它怎么解释这句的意思？',
-    '把分镜放进代码：window.__video.scenes = [{ start: 0, end: 3.5, text: "这一句的字幕原文", visual: "画面主体 + 这个画面怎么解释这句" }, ...]',
-    'scenes 必须按时间顺序覆盖 0 到全片时长，不能重叠、不能有空洞；每个 visual 都要具体，不能写“展示动画”这种空话。',
-    '各段总时长按上面百分比分配；段内再按每句字数比例切分，句间留 0.2–0.4 秒停顿。',
+    '【画面与动作】',
+    '每屏至少一个非文字主体；画面文字最多 5 个；相邻两屏构图要变；元素随语义逐个出现。',
+    '手/人物优先用开源图标轮廓（Lucide / Tabler），不要用方块拼；大脑、杯子、时钟等要一眼认出。',
+    '动作全部用缓动或弹簧；页面会自动注入 window.VideoMotion（interpolate / spring），不要引其他动画库。进场 0.25–0.45 秒，元素错开 ≥0.12 秒；不要匀速硬走、跳位置、闪一下或每帧随机；禁止 CSS animation/transition、requestAnimationFrame、setInterval、setTimeout、Date.now。',
+    '· VideoMotion.interpolate(t, [开始秒, 结束秒], [起始值, 结束值], VideoMotion.easeInOutCubic)',
+    '· VideoMotion.spring(本地秒, VideoMotion.Springs.Smooth)（透明度用 interpolate 或 clamp）',
+    '· 缓动可用 linear / easeOutCubic / easeInOutCubic / easeOutQuint / easeOutBack / easeInOutSine 等。',
     '',
-    '【实现契约：必须严格遵守，否则网页渲染会失败】',
-    '1. 只输出一个完整 HTML 文件（从 <!doctype html> 到 </html>），不要 Markdown 代码围栏，不要解释。',
+    '【实现契约：不遵守网页会渲染失败】',
+    '1. 只回一个完整 HTML（<!doctype html> 到 </html>），不要代码围栏，不要解释。',
     `2. 画布必须是 <canvas id="stage" width="${cfg.width}" height="${cfg.height}"></canvas>；可见尺寸与内部分辨率一致，html/body 无滚动条。`,
-    '3. 用普通 <script> 定义同步函数 window.renderFrame(t)，t 为秒，范围 0 ≤ t < 视频时长。不要用 CSS animation/transition、requestAnimationFrame、setInterval、setTimeout 或 Date.now() 驱动画面；每一帧的画面只能由 t 决定，保证可逐帧重复渲染。',
-    '4. 只使用 Canvas 2D API；除页面自动注入的 VideoMotion 外，不要依赖 WebGL、外部 JS 库或网络请求。图片与字体如需使用，必须内嵌为 data URI 或使用允许 CORS 的 https 地址。',
-    `5. 定义一个全局对象：window.__video = { duration: ${cfg.duration}, fps: ${cfg.fps}, width: ${cfg.width}, height: ${cfg.height}, scenes: scenes, renderFrame };`,
-    '6. 字幕已烧录进画面：放在底部约 12% 的安全区，左右各留 6% 边距；字号在 1080p 下不小于 42px。中文字体用 sans-serif。',
-    '7. 字幕文字必须与口播脚本逐句一致；每句字幕的出现时间必须与该句的 scene.start 一致。',
-    '8. 页面加载后不需要点击任何按钮；不要放播放键、进度条、全屏按钮等播放器控件，因为导出时只会调用 renderFrame(t) 逐帧截图。',
-    `9. 首帧（t=0）就是成片第一个画面，不要留白；最后一帧（t=${cfg.duration} 之前）保持收尾问句的画面。`,
-    '10. 代码不要抛错、不要死循环、不要使用 alert/confirm/prompt；不要尝试访问父页面。',
+    '3. 用普通 <script> 定义同步 window.renderFrame(t)；每帧只由 t 决定，不用 CSS animation/requestAnimationFrame/setInterval/setTimeout/Date.now 驱动。',
+    '4. 只用 Canvas 2D；不使用外部视频/音频素材或网络；除自动注入的 VideoMotion 外，不依赖 WebGL 或外部 JS 库；图片/字体必须 data URI 或允许 CORS 的 https。',
+    `5. 定义 window.__video = { duration: ${cfg.duration}, fps: ${cfg.fps}, width: ${cfg.width}, height: ${cfg.height}, scenes, renderFrame }；并给 scenes 填好 shot。`,
+    '6. 字幕烧录在底部约 12% 安全区，左右各留 6%，1080p 字号不小于 42px；字幕与口播逐句一致，出现时间等于该 scene.start；不要播放器控件。',
+    '7. 首帧不留白；最后保持收尾问句画面；不要抛错、死循环、alert/confirm/prompt，也不要访问父页面。',
     '',
-    '【脚本内容自己写，不要照抄我的例子】',
-    '脚本要像对一个人说话，短句、口语、不绕弯；把“他此刻卡住的事”写成具体动作，不要写抽象道理。每句都要能被画出来。',
-    '结尾问句不替观众回答。',
+    '【写脚本】',
+    '像对人说话，短句口语；把卡点写成具体动作，每句都能画；结尾问句不替观众回答。',
     '',
-    '再次强调：只回一个完整 HTML 文件，不要输出其他文字。',
+    '交付前自检：前 3 秒有钩子吗？节奏拖或赶吗？每句的画面和镜头卡是不是只解释这一句？只回一个完整 HTML 文件，不要输出其他文字。',
   ];
   els.prompt.value = lines.join('\n');
   els.copyHint.textContent = '';
@@ -641,10 +714,10 @@ function makeSampleHtml(cfg) {
   var DURATION = ${duration};
   var FPS = ${fps};
   var SCENES = [
-    { start: 0, end: 2, text: '打开文档，先擦一遍键盘。', visual: '左边是空白文档，右边一只开源轮廓的手拿着抹布，在键盘上平滑地来回擦；文档进度条停住。' },
-    { start: 2, end: 4, text: '十分钟过去，杯子已经洗了。', visual: '墙上的时钟指针用缓动平滑走过十分钟，水槽里的杯子不断冒泡。' },
-    { start: 4, end: 6, text: '你以为自己在拖延。', visual: '待办清单全是空框，人靠在椅子里刷手机。' },
-    { start: 6, end: 8, text: '其实，是大脑在躲开开始。', visual: '大脑图标和“开始”按钮之间隔着一道栏杆，按钮够不到。' }
+    { start: 0, end: 2, text: '打开文档，先擦一遍键盘。', visual: '左边是空白文档，右边一只开源轮廓的手拿着抹布，在键盘上平滑地来回擦；文档进度条停住。', shot: 'hook-open' },
+    { start: 2, end: 4, text: '十分钟过去，杯子已经洗了。', visual: '墙上的时钟指针用缓动平滑走过十分钟，水槽里的杯子不断冒泡。', shot: 'timeline-step' },
+    { start: 4, end: 6, text: '你以为自己在拖延。', visual: '待办清单全是空框，人靠在椅子里刷手机。', shot: 'person-action' },
+    { start: 6, end: 8, text: '其实，是大脑在躲开开始。', visual: '大脑图标和“开始”按钮之间隔着一道栏杆，按钮够不到。', shot: 'metaphor-object' }
   ];
   // Lucide "hand" 图标轮廓（ISC 许可）——完整手形，不用方块拼。
   var HAND_PATHS = [
@@ -1192,6 +1265,7 @@ function loadSample() {
   els.storyboardBox.hidden = true;
   els.storyboardMeta.textContent = '';
   els.storyboardList.textContent = '';
+  setReviewEmpty('载入示例后点「渲染并导出 MP4」，体检结果会出现在这里。');
 }
 
 async function copyPrompt() {
@@ -1354,7 +1428,7 @@ function showStoryboard(win, duration) {
   }
   const scenes = video && Array.isArray(video.scenes) ? video.scenes : null;
   if (!scenes || !scenes.length) {
-    els.storyboardMeta.textContent = '没有在 window.__video.scenes 里找到逐句分镜，无法自动核对「一句一个画面」。请把提示词里的「逐句分镜表」要求再发 M4 一遍，让它补上 scenes 数组。';
+    els.storyboardMeta.textContent = '没有在 window.__video.scenes 里找到逐句分镜，无法核对「一句一个画面」和镜头卡。请把提示词里的「SHOTBOOK」要求再发 M4 一遍，让它补上 scenes 数组。';
     return;
   }
 
@@ -1417,8 +1491,415 @@ function showStoryboard(win, duration) {
       li.appendChild(visual);
     }
     els.storyboardList.appendChild(li);
+    if (scene && scene.shot) {
+      const shot = document.createElement('span');
+      shot.className = 'scene-shot';
+      const card = SHOT_CARDS.find((item) => item.id === scene.shot);
+      shot.textContent = `镜头卡：${card ? `${card.name}（${card.id}）` : `${scene.shot}（不在镜头卡库）`}`;
+      li.appendChild(shot);
+    }
   });
 }
+
+let latestReview = null;
+
+function countNarrationChars(text) {
+  return String(text || '').replace(/[^\u4e00-\u9fa5A-Za-z0-9]/g, '').length;
+}
+
+function shotCardFor(id) {
+  return SHOT_CARDS.find((card) => card.id === id) || null;
+}
+
+function shotLabel(id) {
+  if (!id) return '未填 shot';
+  const card = shotCardFor(id);
+  return card ? `${card.name}（${card.id}）` : `${id}（不在镜头卡库）`;
+}
+
+function classifyHookType(text) {
+  const value = String(text || '');
+  if (/[?？]|为什么|怎么|凭什么|难道|是不是/.test(value)) return '提问 / 悬念';
+  if (/你以为|其实|不是|而是|反而|却/.test(value)) return '反差 / 反转';
+  if (/结果|最后|终于|竟然|发现/.test(value)) return '结果';
+  return '具体场景 / 动作';
+}
+
+function normalizeReviewScenes(rawScenes, duration) {
+  const scenes = [];
+  rawScenes.forEach((scene, index) => {
+    const start = Number(scene && scene.start);
+    const end = Number(scene && scene.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+    const safeStart = Math.max(0, start);
+    const safeEnd = Math.min(duration, end);
+    if (safeEnd - safeStart < 0.05) return;
+    scenes.push({
+      originalIndex: index,
+      start: safeStart,
+      end: safeEnd,
+      duration: safeEnd - safeStart,
+      text: String((scene && scene.text) || '').trim(),
+      visual: String((scene && scene.visual) || '').trim(),
+      shot: String((scene && scene.shot) || '').trim(),
+      chars: countNarrationChars(scene && scene.text),
+      flags: [],
+    });
+  });
+  return scenes.sort((a, b) => a.start - b.start);
+}
+
+function analyzeReview(rawScenes, duration) {
+  const scenes = normalizeReviewScenes(rawScenes, duration);
+  if (!scenes.length) return null;
+
+  const timingFlags = [];
+  if (rawScenes.length > scenes.length) {
+    timingFlags.push(`有 ${rawScenes.length - scenes.length} 个场景的 start/end 无效`);
+  }
+  if (scenes[0].start > 0.2) timingFlags.push('第一个场景不是在 0 秒开始');
+  let prevEnd = 0;
+  for (let i = 0; i < scenes.length; i++) {
+    const scene = scenes[i];
+    if (i > 0 && scene.start < prevEnd - 0.05) timingFlags.push('有场景时间重叠');
+    if (i > 0 && scene.start - prevEnd > 0.15) timingFlags.push('有场景之间留了空洞');
+    prevEnd = scene.end;
+  }
+  if (Math.abs(prevEnd - duration) > 0.5) {
+    timingFlags.push(`scenes 结束于 ${prevEnd.toFixed(1)} 秒，与视频时长 ${duration} 秒不一致`);
+  }
+
+  const rhythmFlags = [...timingFlags];
+  let totalChars = 0;
+  let totalSceneDuration = 0;
+  let longest = 0;
+  scenes.forEach((scene) => {
+    scene.rate = scene.chars / scene.duration;
+    totalChars += scene.chars;
+    totalSceneDuration += scene.duration;
+    longest = Math.max(longest, scene.duration);
+    if (scene.chars > 24) {
+      const flag = `字数 ${scene.chars}，超过 24 字`;
+      scene.flags.push(flag);
+      rhythmFlags.push(flag);
+    }
+    if (scene.duration > 8) {
+      const flag = `场景 ${scene.duration.toFixed(1)} 秒，超过 8 秒`;
+      scene.flags.push(flag);
+      rhythmFlags.push(flag);
+    }
+    if (scene.duration < 1) {
+      const flag = `场景 ${scene.duration.toFixed(1)} 秒，不到 1 秒`;
+      scene.flags.push(flag);
+      rhythmFlags.push(flag);
+    }
+    if (scene.rate > 6.5) {
+      const flag = `估算 ${scene.rate.toFixed(1)} 字/秒，偏赶`;
+      scene.flags.push(flag);
+      rhythmFlags.push(flag);
+    } else if (scene.rate < 2.5) {
+      const flag = `估算 ${scene.rate.toFixed(1)} 字/秒，偏拖`;
+      scene.flags.push(flag);
+      rhythmFlags.push(flag);
+    }
+  });
+
+  const first = scenes[0];
+  const hookType = classifyHookType(first.text);
+  const hookFlags = [];
+  if (first.duration > 4) hookFlags.push(`首镜 ${first.duration.toFixed(1)} 秒，超过 4 秒`);
+  if (first.chars > 24) hookFlags.push(`首句 ${first.chars} 字，超过 24 字`);
+  if (!first.visual) hookFlags.push('首镜没有写 visual 画面');
+  if (!first.shot) hookFlags.push('首镜没有填 shot 镜头卡');
+  else if (first.shot !== 'hook-open') hookFlags.push('首镜没有用 hook-open 开场钩子卡');
+  if (/^(大家好|今天|我们|在这|随着|近年来|最近)/.test(first.text)) {
+    hookFlags.push('首句可能像背景/寒暄，钩子不立刻');
+  }
+  first.flags.unshift(...hookFlags.map((flag) => `钩子：${flag}`));
+
+  const mappingFlags = [];
+  const shotCounts = new Map();
+  const unknownShots = new Set();
+  const visualSeen = new Map();
+  let missingShot = 0;
+  let unknownShot = 0;
+  let missingVisual = 0;
+  let duplicateVisualCount = 0;
+  scenes.forEach((scene, index) => {
+    if (!scene.shot) {
+      missingShot += 1;
+      scene.flags.push('缺 shot 镜头卡');
+    } else if (!shotCardFor(scene.shot)) {
+      unknownShot += 1;
+      unknownShots.add(scene.shot);
+      scene.flags.push(`未知镜头卡 ${scene.shot}`);
+    } else {
+      shotCounts.set(scene.shot, (shotCounts.get(scene.shot) || 0) + 1);
+    }
+    if (!scene.visual) {
+      missingVisual += 1;
+      scene.flags.push('缺 visual 画面描述');
+    } else if (visualSeen.has(scene.visual)) {
+      duplicateVisualCount += 1;
+      scene.flags.push(`visual 与第 ${visualSeen.get(scene.visual) + 1} 句重复`);
+    } else {
+      visualSeen.set(scene.visual, index);
+    }
+  });
+  if (missingShot) mappingFlags.push(`有 ${missingShot} 个场景没有填 shot`);
+  if (unknownShot) mappingFlags.push(`有 ${unknownShot} 个场景用了未知镜头卡：${[...unknownShots].join('、')}`);
+  if (missingVisual) mappingFlags.push(`有 ${missingVisual} 个场景没有写 visual`);
+  if (duplicateVisualCount) mappingFlags.push(`有 ${duplicateVisualCount} 个场景的 visual 描述重复`);
+  const uniqueShots = shotCounts.size;
+  if (scenes.length >= 3 && uniqueShots <= 1) mappingFlags.push('全片只用了一张镜头卡');
+  let topShot = '';
+  let topShotCount = 0;
+  shotCounts.forEach((count, id) => {
+    if (count > topShotCount) {
+      topShot = id;
+      topShotCount = count;
+    }
+  });
+  if (scenes.length >= 4 && topShotCount > scenes.length * 0.6) {
+    mappingFlags.push(`镜头卡“${topShot}”占了 ${topShotCount}/${scenes.length} 句，镜头有点单调`);
+  }
+
+  const avgRate = totalSceneDuration > 0 ? totalChars / totalSceneDuration : 0;
+  const avgScene = totalSceneDuration / scenes.length;
+  const targetMin = Math.round(duration * 4);
+  const targetMax = Math.round(duration * 4.5);
+  const shotSummary = shotCounts.size
+    ? [...shotCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([id, count]) => `${shotCardFor(id) ? shotCardFor(id).name : id}（${id}）×${count}`)
+      .join('、')
+    : '未使用镜头卡';
+
+  const hook = {
+    type: hookType,
+    chars: first.chars,
+    lines: [
+      `首句：${first.text || '（没有 text）'}`,
+      `首镜：${first.start.toFixed(1)}–${first.end.toFixed(1)} 秒 · ${shotLabel(first.shot)}`,
+      `画面：${first.visual || '（没有 visual）'}`,
+      `钩子形式：${hookType}`,
+    ],
+    flags: hookFlags,
+    chips: [`首句 ${first.chars} 字`, `首镜 ${first.duration.toFixed(1)} 秒`],
+    note: '机器只能检查形式；首镜抓不抓人，最后要看片或评审。',
+  };
+
+  const rhythm = {
+    lines: [
+      `全片约 ${totalChars} 字；按 4–4.5 字/秒目标 ${targetMin}–${targetMax} 字。`,
+      `场景 ${scenes.length} 个；平均每镜 ${avgScene.toFixed(1)} 秒；平均估算 ${avgRate.toFixed(1)} 字/秒；最长 ${longest.toFixed(1)} 秒。`,
+    ],
+    flags: rhythmFlags,
+    chips: [`场景 ${scenes.length}`, `平均 ${avgRate.toFixed(1)} 字/秒`, `最长 ${longest.toFixed(1)} 秒`],
+    note: '没有真实配音，节奏按字幕字数 ÷ scene 时长估算；真实语速、停顿和重音要听成片。',
+  };
+
+  const mapping = {
+    lines: [
+      `镜头卡：${shotSummary}`,
+      `缺 shot ${missingShot} 个 / 未知 shot ${unknownShot} 个 / 缺 visual ${missingVisual} 个 / 重复 visual ${duplicateVisualCount} 个。`,
+    ],
+    flags: mappingFlags,
+    chips: [`镜头卡 ${uniqueShots} 种`, `重复画面 ${duplicateVisualCount}`],
+    note: '自动只检查结构和镜头卡使用；每句画面是否真的解释这句，需要看片或评审。',
+  };
+
+  const reportLines = [
+    '单条片体检',
+    `时长 ${duration.toFixed(2)} 秒；场景 ${scenes.length} 个。`,
+    '说明：这版没有真实配音，口播节奏按字幕字数 ÷ scene 时长估算；语义画面对应需要看片/评审。',
+    '',
+    '【1. 钩子（前 3 秒）】',
+    ...hook.lines,
+    `自动提醒：${hook.flags.length ? hook.flags.join('；') : '无'}`,
+    '说明：机器只检查形式；首镜抓不抓人需看片/评审判定。',
+    '',
+    '【2. 口播节奏（估算）】',
+    ...rhythm.lines,
+    `自动提醒：${rhythm.flags.length ? rhythm.flags.join('；') : '无'}`,
+    '说明：未接真实配音，只是估算；真实语速、停顿和重音要听成片。',
+    '',
+    '【3. 画面对应】',
+    ...mapping.lines,
+    `自动提醒：${mapping.flags.length ? mapping.flags.join('；') : '无'}`,
+    '说明：自动只检查结构和镜头卡使用；每句画面是否真的解释这句，需要看片或评审。',
+    '',
+    '【逐句】',
+    ...scenes.map((scene, index) => {
+      const parts = [
+        `${index + 1}. ${scene.start.toFixed(1)}–${scene.end.toFixed(1)} 秒｜${scene.rate.toFixed(1)} 字/秒｜${shotLabel(scene.shot)}｜${scene.text || '（没有 text）'}`,
+        `   画面：${scene.visual || '（没有 visual）'}`,
+      ];
+      if (scene.flags.length) parts.push(`   提醒：${scene.flags.join('；')}`);
+      return parts.join('\n');
+    }),
+    '',
+    '【给 M4 的返修要求】',
+    '请优先修掉上面的自动提醒，不要改变六段结构、总时长和风格模板。前 3 秒必须有一个钩子；每一句的画面和镜头卡只能解释这一句。只返回一个完整 HTML。',
+  ];
+
+  return {
+    duration,
+    scenes,
+    hook,
+    rhythm,
+    mapping,
+    report: reportLines.join('\n'),
+  };
+}
+
+function setReviewEmpty(text) {
+  latestReview = null;
+  els.reviewEmpty.textContent = text;
+  els.reviewEmpty.hidden = false;
+  els.reviewContent.hidden = true;
+  els.reviewHook.textContent = '';
+  els.reviewRhythm.textContent = '';
+  els.reviewMapping.textContent = '';
+  els.reviewScenes.textContent = '';
+  els.copyReviewHint.textContent = '';
+}
+
+function fillReviewGate(container, title, gate) {
+  container.textContent = '';
+  container.className = 'review-gate' + (gate.flags.length ? ' warn' : '');
+  const heading = document.createElement('h3');
+  heading.appendChild(document.createTextNode(title));
+  const status = document.createElement('span');
+  status.className = 'review-status ' + (gate.flags.length ? 'warn' : 'ok');
+  status.textContent = gate.flags.length ? '需关注' : (gate.passLabel || '通过');
+  heading.appendChild(status);
+  container.appendChild(heading);
+  gate.lines.forEach((line) => {
+    const p = document.createElement('p');
+    p.textContent = line;
+    container.appendChild(p);
+  });
+  if (gate.chips && gate.chips.length) {
+    const metrics = document.createElement('div');
+    metrics.className = 'review-metrics';
+    gate.chips.forEach((text) => {
+      const chip = document.createElement('span');
+      chip.className = 'review-chip';
+      chip.textContent = text;
+      metrics.appendChild(chip);
+    });
+    container.appendChild(metrics);
+  }
+  if (gate.flags.length) {
+    const list = document.createElement('ul');
+    list.className = 'review-flags';
+    gate.flags.forEach((text) => {
+      const item = document.createElement('li');
+      item.textContent = text;
+      list.appendChild(item);
+    });
+    container.appendChild(list);
+  }
+  const note = document.createElement('p');
+  note.className = 'review-note';
+  note.textContent = gate.note;
+  container.appendChild(note);
+}
+
+function renderReviewScenes(scenes) {
+  els.reviewScenes.textContent = '';
+  scenes.forEach((scene, index) => {
+    const row = document.createElement('div');
+    row.className = 'review-scene';
+    const head = document.createElement('div');
+    head.className = 'review-scene-head';
+    const time = document.createElement('span');
+    time.className = 'review-scene-time';
+    time.textContent = `${scene.start.toFixed(1)}–${scene.end.toFixed(1)}s`;
+    const rate = document.createElement('span');
+    rate.className = 'review-scene-rate';
+    rate.textContent = `${scene.rate.toFixed(1)} 字/秒`;
+    const shot = document.createElement('span');
+    shot.className = 'review-chip';
+    shot.textContent = shotLabel(scene.shot);
+    head.append(time, rate, shot);
+    const text = document.createElement('div');
+    text.className = 'review-scene-text';
+    text.textContent = `${index + 1}. ${scene.text || '（没有 text）'}`;
+    const visual = document.createElement('div');
+    visual.className = 'review-scene-visual';
+    visual.textContent = `画面：${scene.visual || '（没有 visual）'}`;
+    row.append(head, text, visual);
+    if (scene.flags.length) {
+      const flags = document.createElement('div');
+      flags.className = 'review-scene-flags';
+      flags.textContent = `提醒：${scene.flags.join('；')}`;
+      row.appendChild(flags);
+    }
+    els.reviewScenes.appendChild(row);
+  });
+}
+
+function showReview(win, duration) {
+  let video = null;
+  try {
+    video = win.__video;
+  } catch (err) {
+    video = null;
+  }
+  const rawScenes = video && Array.isArray(video.scenes) ? video.scenes : null;
+  if (!rawScenes || !rawScenes.length) {
+    setReviewEmpty('代码里没有找到 window.__video.scenes：先让 M4 按 SHOTBOOK 契约补上逐句分镜、visual 和 shot，再重新渲染。');
+    return;
+  }
+  const analysis = analyzeReview(rawScenes, duration);
+  if (!analysis) {
+    setReviewEmpty('scenes 存在，但 start/end 都无效，无法生成体检。检查代码里的场景时间。');
+    return;
+  }
+
+  latestReview = analysis;
+  els.reviewEmpty.hidden = true;
+  els.reviewContent.hidden = false;
+  els.copyReviewHint.textContent = '';
+  analysis.hook.passLabel = '形式通过';
+  analysis.rhythm.passLabel = '按场景估算通过';
+  analysis.mapping.passLabel = '结构通过';
+
+  fillReviewGate(els.reviewHook, '1. 钩子（前 3 秒）', analysis.hook);
+  fillReviewGate(els.reviewRhythm, '2. 口播节奏（估算）', analysis.rhythm);
+  fillReviewGate(els.reviewMapping, '3. 画面对应', analysis.mapping);
+  renderReviewScenes(analysis.scenes);
+}
+
+async function copyReviewReport() {
+  if (!latestReview) {
+    els.copyReviewHint.textContent = '先渲染一条视频，才有体检报告。';
+    return;
+  }
+  const text = latestReview.report;
+  try {
+    await navigator.clipboard.writeText(text);
+    els.copyReviewHint.textContent = '已复制，可以直接发给 M4 返修';
+  } catch (err) {
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      els.copyReviewHint.textContent = ok ? '已复制，可以直接发给 M4 返修' : '复制失败，请手动复制';
+    } catch (copyErr) {
+      els.copyReviewHint.textContent = '复制失败，请手动复制';
+    }
+  }
+  setTimeout(() => { els.copyReviewHint.textContent = ''; }, 2200);
+}
+
 
 function roundTimelineTime(value) {
   return Math.round(value * 100) / 100;
@@ -2426,6 +2907,7 @@ async function startRender() {
   els.storyboardBox.hidden = true;
   els.storyboardMeta.textContent = '';
   els.storyboardList.textContent = '';
+  setReviewEmpty('正在渲染，体检结果会在这里出现…');
   setStatus('正在加载 HTML 舞台…');
   if (currentObjectUrl) {
     URL.revokeObjectURL(currentObjectUrl);
@@ -2557,6 +3039,12 @@ async function startRender() {
     els.progress.value = 100;
     setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。可以先预览，再点下载。`, 'ok');
     try {
+      showReview(win, duration);
+    } catch (reviewErr) {
+      console.error(reviewErr);
+      setReviewEmpty(`体检失败：${reviewErr && reviewErr.message ? reviewErr.message : reviewErr}`);
+    }
+    try {
       const registered = await registerRenderedSource({ code, cfg, duration, rawScenes, win, canvas, blob });
       setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。已加入素材库（整片 + ${registered.source.scenes.length} 个分镜）。可以先预览，再点下载。`, 'ok');
     } catch (assetErr) {
@@ -2566,9 +3054,11 @@ async function startRender() {
   } catch (err) {
     if (String(err && err.message).includes('已取消渲染')) {
       setStatus('已取消渲染。', 'warn');
+      setReviewEmpty('已取消渲染，本次没有体检结果。');
     } else {
       console.error(err);
       setStatus(`渲染失败：${err && err.message ? err.message : err}`, 'error');
+      setReviewEmpty('渲染失败，无法生成本次体检。修复后重新渲染。');
     }
     if (encoder) {
       try { encoder.close(); } catch (e) {}
@@ -2625,6 +3115,7 @@ els.timelineClear.addEventListener('click', clearTimeline);
 els.clipApply.addEventListener('click', applyClipEdit);
 els.clipDelete.addEventListener('click', deleteSelectedClip);
 els.timelineRuler.addEventListener('pointerdown', startRulerScrub);
+els.copyReview.addEventListener('click', copyReviewReport);
 
 [els.trackLabelMain, els.trackLabelOverlay].forEach((label) => {
   label.addEventListener('click', () => setActiveTrack(label.dataset.track));
@@ -2654,6 +3145,7 @@ els.duration.addEventListener('change', () => {
 
 // 初始化示例值
 renderStyleCards();
+renderShotCards();
 buildPrompt();
 renderAssetLibrary();
 renderTimelineUI();

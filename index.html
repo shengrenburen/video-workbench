@@ -13,7 +13,7 @@
       <h1>口播短片工作台</h1>
       <p class="sub">M4 负责写脚本与代码，网页负责渲染、时间轴剪辑并导出 MP4</p>
     </div>
-    <span class="pill">v0.5 · 无声版</span>
+    <span class="pill">v0.6 · 无声版</span>
   </header>
 
   <main>
@@ -25,7 +25,7 @@
         <li>把提示词发给 M4，让它只返回一个完整 HTML 文件；不要让它输出 MP4，也不需要它访问本地文件。</li>
         <li>把 M4 返回的 HTML 原样贴到下方，点「渲染并导出 MP4」。渲染在本网页的浏览器里完成。</li>
         <li>需要用时间轴时，在「剪辑时间轴与素材库」里把整片或分镜素材拖到轨道，或点「＋」加到当前轨道；这一步需要能点击、拖动网页的模型（Computer Use）。</li>
-        <li>检查成片，按最下面的清单逐条验收。第一版只有画面和字幕，声音暂未接入。</li>
+        <li>看最下面的「单条片体检」：钩子、口播节奏、画面对应；体检报告可以复制给 M4 返修。第一版只有画面和字幕，声音暂未接入。</li>
       </ol>
       <p class="hint">这个页面必须用能被 M4 访问的地址打开；如果 M4 是云端任务，不能使用 <code>127.0.0.1</code> 或局域网地址。</p>
     </details>
@@ -41,6 +41,12 @@
           <label for="style">在模板基础上补充（可留空）</label>
           <input id="style" type="text" placeholder="例：更活泼一点、少用红色、画面里加一点纸感">
         </div>
+      </details>
+      <details class="more">
+        <summary>镜头卡库（M4 从这 10 张里选，scenes[].shot 填 id）</summary>
+        <div id="shotCards" class="shot-grid"></div>
+        <p class="hint">镜头卡管画面编排，风格模板管颜色和质感；每句口播选一张。M4 会自动选，不需要你手动挑。</p>
+        <p class="hint">镜头卡思路受 <a href="https://github.com/Vincentwei1021/video-shotcraft">video-shotcraft</a> 的镜头库启发（Apache-2.0）；这里是按 Canvas 2D 重写的 10 张配方，不包含原项目代码。</p>
       </details>
     </section>
 
@@ -183,18 +189,26 @@
       <p class="hint">素材库和时间轴只保存在当前页面会话里，刷新会清空；剪好后请先导出。本版时间轴还没有音频轨。</p>
     </section>
 
-    <section class="card">
-      <h2><span class="num">6</span> 验收：肉眼可查的十项</h2>
-      <label class="check"><input type="checkbox"> 每句字幕都换一个与这句意思对应的画面；没有一套通用动画连续盖住两句以上字幕。</label>
-      <label class="check"><input type="checkbox"> 具体形象（大脑、杯子、时钟、键盘等）要一眼能认出；不能只是两个椭圆或几个色块拼起来。</label>
-      <label class="check"><input type="checkbox"> 动作平滑：起停有缓动或弹簧，没有抽搐、跳帧、匀速硬切或每帧乱闪。</label>
-      <label class="check"><input type="checkbox"> 把口播稿念一遍，掐表是否落在填的时长里；超了或短了，退回改字数，不动结构。</label>
-      <label class="check"><input type="checkbox"> 搜「我」字，除了「我试过」那一句，全片不该出现。</label>
-      <label class="check"><input type="checkbox"> 搜转折句，全片只能有一处「其实、只是、不是……而是」。</label>
-      <label class="check"><input type="checkbox"> 搜数字和符号，任何数字、版本号、文件名、工具名出现即返工。</label>
-      <label class="check"><input type="checkbox"> 数动作，动作段只能有一个动作，没有「第一、第二」。</label>
-      <label class="check"><input type="checkbox"> 看最后一行，是不是问号收尾，后面有没有「你觉得呢」「你学会了吗」「下期见」。</label>
-      <label class="check"><input type="checkbox"> 再看问句之后的两秒，画面应当停住，不是切 LOGO 或结束卡。</label>
+    <section class="card" id="reviewCard">
+      <h2><span class="num">6</span> 单条片体检</h2>
+      <p class="hint">不靠规则堆砌：这里只看这一条片子的钩子、口播节奏和画面对应。渲染后自动填入；当前没有真实配音，节奏按字幕字数和场景时长估算。</p>
+      <div id="reviewEmpty" class="review-empty">先在上面渲染一条视频，这里会自动出现体检结果。</div>
+      <div id="reviewContent" hidden>
+        <div class="review-gates">
+          <div id="reviewHook" class="review-gate"></div>
+          <div id="reviewRhythm" class="review-gate"></div>
+          <div id="reviewMapping" class="review-gate"></div>
+        </div>
+        <div class="review-scenes-head">
+          <strong>逐句画面对应</strong>
+          <span class="hint">按代码里的 scene 顺序；shot 是镜头卡 id</span>
+        </div>
+        <div id="reviewScenes" class="review-scenes"></div>
+        <div class="row">
+          <button id="copyReview" type="button">复制体检报告（发给 M4 返修）</button>
+          <span id="copyReviewHint" class="hint" aria-live="polite"></span>
+        </div>
+      </div>
     </section>
   </main>
 

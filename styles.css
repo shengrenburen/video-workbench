@@ -439,8 +439,61 @@ video {
   line-height: 1.35;
 }
 
+.shot-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 6px;
+}
+
+.shot-card {
+  min-width: 0;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0f141d;
+}
+
+.shot-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.shot-name {
+  color: #e6edf7;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.shot-id {
+  flex: none;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #0a0e16;
+  color: #9db4ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+}
+
+.shot-when {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.shot-motion {
+  margin-top: 4px;
+  color: #c7d1e3;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
 @media (min-width: 760px) {
   .style-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .shot-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 .callout {
@@ -872,6 +925,175 @@ video {
 }
 
 body.asset-dragging { user-select: none; }
+
+.review-empty {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.review-gates {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+}
+
+@media (min-width: 760px) {
+  .review-gates { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.review-gate {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #0d131d;
+}
+
+.review-gate.warn { border-color: rgba(245, 184, 75, .42); }
+
+.review-gate h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 7px;
+  color: #eef3fb;
+  font-size: 13.5px;
+}
+
+.review-gate p {
+  margin: 5px 0;
+  color: #c7d1e3;
+  font-size: 12px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.review-gate .review-note {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.review-status {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: #c7d1e3;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.review-status.ok {
+  border-color: rgba(53, 201, 138, .4);
+  color: #9be7c4;
+}
+
+.review-status.warn {
+  border-color: rgba(245, 184, 75, .45);
+  color: #f7d58f;
+}
+
+.review-flags {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: #f7d58f;
+  font-size: 11.5px;
+}
+
+.review-flags li { margin: 3px 0; }
+
+.review-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.review-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid #34435b;
+  border-radius: 999px;
+  color: #b9c6da;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.review-scenes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.review-scenes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 430px;
+  margin-top: 6px;
+  padding-right: 2px;
+  overflow: auto;
+}
+
+.review-scene {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0a0e16;
+}
+
+.review-scene-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.review-scene-time {
+  color: #9db4ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.review-scene-rate {
+  color: #9ba8bd;
+  font-size: 11px;
+}
+
+.review-scene-text {
+  margin: 3px 0;
+  color: #e6edf7;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.review-scene-visual {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.review-scene-flags {
+  margin-top: 4px;
+  color: #f7d58f;
+  font-size: 11px;
+}
+
+.scene-shot {
+  display: block;
+  margin-top: 2px;
+  color: #c9beff;
+  font-size: 11.5px;
+}
 
 .timeline-card.is-exporting .timeline-editor,
 .timeline-card.is-exporting .clip-editor,

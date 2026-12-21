@@ -57,3 +57,17 @@ The caption-only "Agent Video Style Kit" from
 [vargHQ/code2video-templates](https://github.com/vargHQ/code2video-templates)
 (MIT) was reviewed as a reference for outlined caption styling; it is not
 bundled as a full style preset.
+
+## Shot card library
+
+The 10 shot cards in `public/app.js` (hook-open, person-action,
+metaphor-object, timeline-step, before-after, spotlight-detail, flow-reveal,
+card-stack, quote-focus, camera-push) are inspired by the shot-library approach
+of [Vincentwei1021/video-shotcraft](https://github.com/Vincentwei1021/video-shotcraft)
+(Apache-2.0). All card descriptions and Canvas 2D instructions here are original
+and no source code from video-shotcraft or Remotion is bundled.
+
+The related spoken-video skill
+[Vincentwei1021/video-talkcraft](https://github.com/Vincentwei1021/video-talkcraft)
+informed the SHOTBOOK / word-level-sync direction. It is under PolyForm
+Noncommercial; no code from it is bundled.
