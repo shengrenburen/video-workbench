@@ -1976,6 +1976,16 @@ function hashString(value) {
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+function withTimeout(value, ms, message) {
+  let timer;
+  return Promise.race([
+    Promise.resolve(value),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 function currentVersionInfo() {
   const promptHash = hashString(els.prompt.value);
   const codeHash = hashString(els.code.value);
@@ -2274,7 +2284,11 @@ async function probeCodeSubtitleBounds(win, scenes, duration, fps, stageCanvas) 
       const textNorm = compactText(scene.text);
       currentScene = { index: i, textNorm };
       const sampleTime = Math.min(Math.max(0, duration - 1 / Math.max(1, fps)), scene.start + Math.min(0.55, scene.duration / 2));
-      await win.renderFrame(sampleTime);
+      await withTimeout(
+        win.renderFrame(sampleTime),
+        15000,
+        `第 ${i + 1} 句字幕抽查时 renderFrame 超过 15 秒未返回。`,
+      );
     }
   } catch (err) {
     runtimeError = err;
@@ -2376,13 +2390,17 @@ async function checkCodeFirstLast(win, canvas, duration, fps) {
   let first = null;
   let last = null;
   try {
-    await win.renderFrame(0);
+    await withTimeout(win.renderFrame(0), 15000, '首帧抽查时 renderFrame 超过 15 秒未返回。');
     first = sampleCanvasStats(canvas);
   } catch (err) {
     errors.push(`首帧：${err.message || err}`);
   }
   try {
-    await win.renderFrame(Math.max(0, duration - 1 / Math.max(1, fps)));
+    await withTimeout(
+      win.renderFrame(Math.max(0, duration - 1 / Math.max(1, fps))),
+      15000,
+      '尾帧抽查时 renderFrame 超过 15 秒未返回。',
+    );
     last = sampleCanvasStats(canvas);
   } catch (err) {
     errors.push(`尾帧：${err.message || err}`);
@@ -2560,9 +2578,13 @@ async function checkTimelineFirstLast(duration, width, height, fps) {
   let first = null;
   let last = null;
   try {
-    await renderTimelineFrame(0, ctx, width, height);
+    await withTimeout(renderTimelineFrame(0, ctx, width, height), 20000, '时间轴首帧抽查超过 20 秒未返回。');
     first = sampleCanvasStats(probeCanvas);
-    await renderTimelineFrame(Math.max(0, duration - 1 / Math.max(1, fps)), ctx, width, height);
+    await withTimeout(
+      renderTimelineFrame(Math.max(0, duration - 1 / Math.max(1, fps)), ctx, width, height),
+      20000,
+      '时间轴尾帧抽查超过 20 秒未返回。',
+    );
     last = sampleCanvasStats(probeCanvas);
   } catch (err) {
     return { status: 'warn', detail: `无法对时间轴首尾帧做像素抽查：${err.message || err}` };
@@ -3241,7 +3263,11 @@ async function captureFrameThumb(win, canvas, time, duration) {
   try {
     const renderFrame = win.renderFrame || (win.__video && win.__video.renderFrame);
     if (typeof renderFrame === 'function') {
-      await renderFrame(Math.max(0, Math.min(time, Math.max(0, duration - 0.001))));
+      await withTimeout(
+        renderFrame(Math.max(0, Math.min(time, Math.max(0, duration - 0.001)))),
+        10000,
+        '缩略图抽帧超过 10 秒未返回。',
+      );
     }
     const thumb = document.createElement('canvas');
     thumb.width = 320;
@@ -4126,7 +4152,11 @@ async function exportTimeline() {
       if (timeline.cancelExport) throw new Error('已取消导出');
       if (encodeError) throw encodeError;
       const t = i / fps;
-      await renderTimelineFrame(t, ctx, width, height);
+      await withTimeout(
+        renderTimelineFrame(t, ctx, width, height),
+        20000,
+        `时间轴第 ${i + 1} 帧合成超过 20 秒未返回。`,
+      );
       const videoFrame = new VideoFrame(composite, {
         timestamp: Math.round(i * 1e6 / fps),
         duration: Math.round(1e6 / fps),
@@ -4330,9 +4360,15 @@ async function startRender() {
       if (encodeError) throw encodeError;
       const t = i / cfg.fps;
       try {
-        await renderFrame(t);
+        await withTimeout(
+          renderFrame(t),
+          20000,
+          `第 ${i + 1} 帧 renderFrame(${t.toFixed(3)}) 超过 20 秒未返回。检查代码是否有未完成的 Promise、死循环或阻塞操作。`,
+        );
       } catch (err) {
-        throw new Error(`第 ${i + 1} 帧调用 renderFrame(${t.toFixed(3)}) 时出错：${err && err.message ? err.message : err}`);
+        const message = err && err.message ? err.message : err;
+        if (String(message).includes('超过 20 秒未返回')) throw err;
+        throw new Error(`第 ${i + 1} 帧调用 renderFrame(${t.toFixed(3)}) 时出错：${message}`);
       }
       if (canvas.width !== cfg.width || canvas.height !== cfg.height) {
         throw new Error('渲染过程中画布尺寸发生了变化，导出已中止。');
