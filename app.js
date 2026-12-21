@@ -69,6 +69,39 @@ const els = {
   reviewScenes: $('reviewScenes'),
   copyReview: $('copyReview'),
   copyReviewHint: $('copyReviewHint'),
+  exportProject: $('exportProject'),
+  importProject: $('importProject'),
+  importProjectFile: $('importProjectFile'),
+  saveHint: $('saveHint'),
+  versionFingerprint: $('versionFingerprint'),
+  receiptEmpty: $('receiptEmpty'),
+  receiptContent: $('receiptContent'),
+  receiptSummary: $('receiptSummary'),
+  receiptChecks: $('receiptChecks'),
+  copyReceipt: $('copyReceipt'),
+  copyReceiptHint: $('copyReceiptHint'),
+  fbTopic: $('fbTopic'),
+  fbHook: $('fbHook'),
+  fbShots: $('fbShots'),
+  fbVersion: $('fbVersion'),
+  fbCover: $('fbCover'),
+  fbPlatform: $('fbPlatform'),
+  fbPublished: $('fbPublished'),
+  fbViews: $('fbViews'),
+  fbCompletion: $('fbCompletion'),
+  fbFavorites: $('fbFavorites'),
+  fbComments: $('fbComments'),
+  fbShares: $('fbShares'),
+  fbQuestions: $('fbQuestions'),
+  fbVariable: $('fbVariable'),
+  fbNextVariable: $('fbNextVariable'),
+  fbId: $('fbId'),
+  fbPrefill: $('fbPrefill'),
+  fbSave: $('fbSave'),
+  fbClear: $('fbClear'),
+  fbStatus: $('fbStatus'),
+  fbRecords: $('fbRecords'),
+  feedbackCard: $('feedbackCard'),
 };
 
 const SEGMENTS = [
@@ -468,6 +501,9 @@ const TIMELINE_TRACKS = [
   { id: 'overlay', name: '叠加层' },
 ];
 const TIMELINE_PX_PER_SECOND = 48;
+const WORKSPACE_SCHEMA_VERSION = 1;
+const APP_VERSION = 'v0.7';
+const SHOT_CARD_LIBRARY_VERSION = 'v0.6-10cards';
 const timelineSources = new Map();
 const timelineAssets = [];
 const timelineAssetsById = new Map();
@@ -490,6 +526,19 @@ let timelineClipCounter = 0;
 let timelineResultUrl = null;
 let assetDragState = null;
 let timelinePlaybackToken = 0;
+let latestScenes = null;
+let latestReceipt = null;
+let latestSourceId = null;
+let feedbackRecords = [];
+let feedbackEditingId = null;
+let feedbackVersionMeta = null;
+let feedbackSourceId = null;
+let workbenchDbPromise = null;
+let workspaceReady = false;
+let workspaceRestoring = false;
+let workspaceSaveTimer = null;
+let workspaceSaving = false;
+let workspaceSaveQueued = false;
 
 function sleep(ms = 0) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -682,11 +731,14 @@ function buildPrompt() {
     '',
     '【写脚本】',
     '像对人说话，短句口语；把卡点写成具体动作，每句都能画；结尾问句不替观众回答。',
+    '成片和字幕里不出现 GitHub、仓库链接、联系方式、项目宣传或引流信息。',
     '',
     '交付前自检：前 3 秒有钩子吗？节奏拖或赶吗？每句的画面和镜头卡是不是只解释这一句？只回一个完整 HTML 文件，不要输出其他文字。',
   ];
   els.prompt.value = lines.join('\n');
   els.copyHint.textContent = '';
+  updateVersionFingerprint();
+  scheduleWorkspaceSave();
 }
 
 function makeSampleHtml(cfg) {
@@ -1266,6 +1318,8 @@ function loadSample() {
   els.storyboardMeta.textContent = '';
   els.storyboardList.textContent = '';
   setReviewEmpty('载入示例后点「渲染并导出 MP4」，体检结果会出现在这里。');
+  updateVersionFingerprint();
+  scheduleWorkspaceSave();
 }
 
 async function copyPrompt() {
@@ -1663,6 +1717,14 @@ function analyzeReview(rawScenes, duration) {
   if (scenes.length >= 4 && topShotCount > scenes.length * 0.6) {
     mappingFlags.push(`镜头卡“${topShot}”占了 ${topShotCount}/${scenes.length} 句，镜头有点单调`);
   }
+  const contactOrLinkPattern = /github\.com|https?:\/\/|www\.|微信|vx|QQ|电话|邮箱|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|\b1[3-9]\d{9}\b/i;
+  const linkScenes = [];
+  scenes.forEach((scene, index) => {
+    if (contactOrLinkPattern.test(scene.text)) linkScenes.push(index + 1);
+  });
+  if (linkScenes.length) {
+    mappingFlags.push(`字幕里出现外链、联系方式或引流词（第 ${linkScenes.join('、')} 句）`);
+  }
 
   const avgRate = totalSceneDuration > 0 ? totalChars / totalSceneDuration : 0;
   const avgScene = totalSceneDuration / scenes.length;
@@ -1841,6 +1903,21 @@ function renderReviewScenes(scenes) {
   });
 }
 
+function renderReviewAnalysis(analysis) {
+  latestReview = analysis;
+  els.reviewEmpty.hidden = true;
+  els.reviewContent.hidden = false;
+  els.copyReviewHint.textContent = '';
+  analysis.hook.passLabel = '形式通过';
+  analysis.rhythm.passLabel = '按场景估算通过';
+  analysis.mapping.passLabel = '结构通过';
+
+  fillReviewGate(els.reviewHook, '1. 钩子（前 3 秒）', analysis.hook);
+  fillReviewGate(els.reviewRhythm, '2. 口播节奏（估算）', analysis.rhythm);
+  fillReviewGate(els.reviewMapping, '3. 画面对应', analysis.mapping);
+  renderReviewScenes(analysis.scenes);
+}
+
 function showReview(win, duration) {
   let video = null;
   try {
@@ -1858,19 +1935,7 @@ function showReview(win, duration) {
     setReviewEmpty('scenes 存在，但 start/end 都无效，无法生成体检。检查代码里的场景时间。');
     return;
   }
-
-  latestReview = analysis;
-  els.reviewEmpty.hidden = true;
-  els.reviewContent.hidden = false;
-  els.copyReviewHint.textContent = '';
-  analysis.hook.passLabel = '形式通过';
-  analysis.rhythm.passLabel = '按场景估算通过';
-  analysis.mapping.passLabel = '结构通过';
-
-  fillReviewGate(els.reviewHook, '1. 钩子（前 3 秒）', analysis.hook);
-  fillReviewGate(els.reviewRhythm, '2. 口播节奏（估算）', analysis.rhythm);
-  fillReviewGate(els.reviewMapping, '3. 画面对应', analysis.mapping);
-  renderReviewScenes(analysis.scenes);
+  renderReviewAnalysis(analysis);
 }
 
 async function copyReviewReport() {
@@ -1900,6 +1965,1243 @@ async function copyReviewReport() {
   setTimeout(() => { els.copyReviewHint.textContent = ''; }, 2200);
 }
 
+
+function hashString(value) {
+  const text = String(value == null ? '' : value);
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function currentVersionInfo() {
+  const promptHash = hashString(els.prompt.value);
+  const codeHash = hashString(els.code.value);
+  const styleId = selectedStyleId;
+  const fingerprint = hashString([promptHash, codeHash, styleId, SHOT_CARD_LIBRARY_VERSION].join('|'));
+  return {
+    promptHash,
+    codeHash,
+    styleId,
+    shotLibraryVersion: SHOT_CARD_LIBRARY_VERSION,
+    fingerprint,
+  };
+}
+
+function updateVersionFingerprint() {
+  if (!els.versionFingerprint) return;
+  els.versionFingerprint.textContent = currentVersionInfo().fingerprint;
+}
+
+function codecDisplayName(chosen) {
+  if (!chosen) return 'unknown';
+  if (String(chosen.codec || '').startsWith('avc1.')) return 'H.264';
+  if (String(chosen.codec || '').startsWith('vp09')) return 'VP9';
+  if (String(chosen.codec || '').startsWith('av01')) return 'AV1';
+  return String(chosen.muxer || chosen.codec || 'unknown').toUpperCase();
+}
+
+function makeReceiptCheck(id, label, status, detail) {
+  return { id, label, status, detail: String(detail || '') };
+}
+
+function receiptOverall(checks) {
+  if (checks.some((check) => check.status === 'fail')) return 'fail';
+  if (checks.some((check) => check.status === 'warn')) return 'warn';
+  return 'pass';
+}
+
+function setReceiptEmpty(text) {
+  latestReceipt = null;
+  els.receiptEmpty.textContent = text;
+  els.receiptEmpty.hidden = false;
+  els.receiptContent.hidden = true;
+  els.receiptSummary.textContent = '';
+  els.receiptChecks.textContent = '';
+  els.copyReceiptHint.textContent = '';
+}
+
+function receiptTimeLabel(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value || '';
+  return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+function renderReceipt(receipt) {
+  if (!receipt || !Array.isArray(receipt.checks)) {
+    setReceiptEmpty('还没有成片回执。先渲染一条视频。');
+    return;
+  }
+  latestReceipt = receipt;
+  els.receiptEmpty.hidden = true;
+  els.receiptContent.hidden = false;
+  els.receiptSummary.textContent = '';
+  els.receiptChecks.textContent = '';
+  els.copyReceiptHint.textContent = '';
+
+  const meta = receipt.meta || {};
+  const summary = document.createElement('div');
+  const head = document.createElement('div');
+  head.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
+  const title = document.createElement('strong');
+  title.textContent = `${receipt.label || (receipt.kind === 'timeline' ? '时间轴导出' : '代码渲染')}硬校验回执`;
+  const badge = document.createElement('span');
+  badge.className = 'receipt-status ' + receipt.overall;
+  badge.textContent = receipt.overall === 'pass' ? '通过' : (receipt.overall === 'warn' ? '需关注' : '未通过');
+  head.append(title, badge);
+  summary.appendChild(head);
+  const addLine = (text) => {
+    const p = document.createElement('div');
+    p.textContent = text;
+    summary.appendChild(p);
+  };
+  addLine(`时间：${receiptTimeLabel(receipt.createdAt)}`);
+  if (meta.versionFingerprint) addLine(`版本指纹：${meta.versionFingerprint}`);
+  const specs = [];
+  if (Number.isFinite(meta.duration)) specs.push(`${Number(meta.duration).toFixed(2)} 秒`);
+  if (meta.width && meta.height) specs.push(`${meta.width}×${meta.height}`);
+  if (meta.fps) specs.push(`${meta.fps}fps`);
+  if (Number.isFinite(meta.frameCount)) specs.push(`${meta.frameCount} 帧`);
+  if (meta.codec) specs.push(meta.codec);
+  if (Number.isFinite(meta.fileSizeMB)) specs.push(`${Number(meta.fileSizeMB).toFixed(2)} MB`);
+  if (specs.length) addLine(`成片：${specs.join(' · ')}`);
+  if (meta.targetDuration && Number.isFinite(meta.duration)) {
+    addLine(`目标时长：${Number(meta.targetDuration).toFixed(2)} 秒`);
+  }
+  els.receiptSummary.appendChild(summary);
+
+  receipt.checks.forEach((check) => {
+    const row = document.createElement('div');
+    row.className = 'receipt-row';
+    const status = document.createElement('span');
+    status.className = 'receipt-status ' + check.status;
+    status.textContent = check.status === 'pass' ? '通过' : (check.status === 'warn' ? '注意' : '未通过');
+    const body = document.createElement('div');
+    const label = document.createElement('div');
+    label.className = 'receipt-label';
+    label.textContent = check.label;
+    const detail = document.createElement('div');
+    detail.className = 'receipt-detail';
+    detail.textContent = check.detail || '—';
+    body.append(label, detail);
+    row.append(status, body);
+    els.receiptChecks.appendChild(row);
+  });
+  els.receiptContent.hidden = false;
+}
+
+function buildReceiptText(receipt) {
+  if (!receipt) return '';
+  const meta = receipt.meta || {};
+  const lines = [
+    `${receipt.label || '成片'}硬校验回执`,
+    `时间：${receiptTimeLabel(receipt.createdAt)}`,
+    `总评：${receipt.overall === 'pass' ? '通过' : (receipt.overall === 'warn' ? '需关注' : '未通过')}`,
+  ];
+  if (meta.versionFingerprint) lines.push(`版本指纹：${meta.versionFingerprint}`);
+  const specs = [];
+  if (Number.isFinite(meta.duration)) specs.push(`${Number(meta.duration).toFixed(2)} 秒`);
+  if (meta.width && meta.height) specs.push(`${meta.width}×${meta.height}`);
+  if (meta.fps) specs.push(`${meta.fps}fps`);
+  if (Number.isFinite(meta.frameCount)) specs.push(`${meta.frameCount} 帧`);
+  if (meta.codec) specs.push(meta.codec);
+  if (Number.isFinite(meta.fileSizeMB)) specs.push(`${Number(meta.fileSizeMB).toFixed(2)} MB`);
+  if (specs.length) lines.push(`成片：${specs.join(' · ')}`);
+  if (meta.targetDuration && Number.isFinite(meta.duration)) lines.push(`目标时长：${Number(meta.targetDuration).toFixed(2)} 秒`);
+  lines.push('');
+  receipt.checks.forEach((check) => {
+    lines.push(`${check.status === 'pass' ? '[通过]' : (check.status === 'warn' ? '[注意]' : '[未通过]')} ${check.label}：${check.detail || '—'}`);
+  });
+  lines.push('');
+  lines.push('自动校验只覆盖技术项，不代表内容/审美通过。');
+  return lines.join('\n');
+}
+
+async function copyReceiptText() {
+  if (!latestReceipt) {
+    els.copyReceiptHint.textContent = '先渲染一条视频，才有回执。';
+    return;
+  }
+  const text = buildReceiptText(latestReceipt);
+  try {
+    await navigator.clipboard.writeText(text);
+    els.copyReceiptHint.textContent = '已复制';
+  } catch (err) {
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      els.copyReceiptHint.textContent = ok ? '已复制' : '复制失败，请手动复制';
+    } catch (copyErr) {
+      els.copyReceiptHint.textContent = '复制失败，请手动复制';
+    }
+  }
+  setTimeout(() => { els.copyReceiptHint.textContent = ''; }, 2200);
+}
+
+function analyzeSceneCoverage(rawScenes, duration) {
+  const scenes = Array.isArray(rawScenes) ? rawScenes : [];
+  const valid = [];
+  let invalid = 0;
+  scenes.forEach((scene) => {
+    const start = Number(scene && scene.start);
+    const end = Number(scene && scene.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+      invalid += 1;
+      return;
+    }
+    valid.push({ start, end });
+  });
+  valid.sort((a, b) => a.start - b.start);
+  const gaps = [];
+  const overlaps = [];
+  if (!valid.length) {
+    return { count: scenes.length, validCount: 0, invalid, gaps, overlaps, firstStart: null, lastEnd: null, closed: false };
+  }
+  if (valid[0].start > 0.15) gaps.push({ start: 0, end: valid[0].start });
+  for (let i = 1; i < valid.length; i++) {
+    const prev = valid[i - 1];
+    const cur = valid[i];
+    if (cur.start < prev.end - 0.05) overlaps.push({ start: cur.start, end: Math.min(prev.end, cur.end) });
+    else if (cur.start > prev.end + 0.15) gaps.push({ start: prev.end, end: cur.start });
+  }
+  const lastEnd = valid[valid.length - 1].end;
+  if (lastEnd < duration - 0.15) gaps.push({ start: lastEnd, end: duration });
+  if (lastEnd > duration + 0.15) overlaps.push({ start: duration, end: lastEnd });
+  const closed = Math.abs(valid[0].start) <= 0.15 && Math.abs(lastEnd - duration) <= 0.15;
+  return { count: scenes.length, validCount: valid.length, invalid, gaps, overlaps, firstStart: valid[0].start, lastEnd, closed };
+}
+
+function transformRectWithMatrix(matrix, left, top, right, bottom) {
+  if (!matrix) return { left, top, right, bottom };
+  const points = [
+    [left, top],
+    [right, top],
+    [right, bottom],
+    [left, bottom],
+  ];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  points.forEach(([x, y]) => {
+    const tx = matrix.a * x + matrix.c * y + matrix.e;
+    const ty = matrix.b * x + matrix.d * y + matrix.f;
+    minX = Math.min(minX, tx);
+    minY = Math.min(minY, ty);
+    maxX = Math.max(maxX, tx);
+    maxY = Math.max(maxY, ty);
+  });
+  return { left: minX, top: minY, right: maxX, bottom: maxY };
+}
+
+function compactText(value) {
+  return String(value || '').replace(/[^\u4e00-\u9fa5A-Za-z0-9]/g, '').toLowerCase();
+}
+
+async function probeCodeSubtitleBounds(win, scenes, duration, fps, stageCanvas) {
+  if (!win || !win.CanvasRenderingContext2D || !win.CanvasRenderingContext2D.prototype) {
+    return { status: 'warn', detail: '无法检查：找不到 CanvasRenderingContext2D。' };
+  }
+  if (!scenes || !scenes.length) {
+    return { status: 'warn', detail: '没有 scenes，无法抽查字幕。' };
+  }
+  const proto = win.CanvasRenderingContext2D.prototype;
+  const originalFillText = proto.fillText;
+  if (typeof originalFillText !== 'function') {
+    return { status: 'warn', detail: '无法检查：fillText 不可用。' };
+  }
+  const width = Number(stageCanvas && stageCanvas.width) || 0;
+  const height = Number(stageCanvas && stageCanvas.height) || 0;
+  if (!width || !height) return { status: 'warn', detail: '无法检查：画布尺寸为 0。' };
+
+  const records = [];
+  let currentScene = null;
+  let runtimeError = null;
+  proto.fillText = function patchedFillText(text, x, y, maxWidth) {
+    try {
+      if (this.canvas === stageCanvas) {
+        const value = String(text == null ? '' : text);
+        if (value.trim() && currentScene) {
+          const fontMatch = String(this.font || '').match(/([0-9]+(?:\.[0-9]+)?)px/);
+          const fontPx = fontMatch ? Number(fontMatch[1]) : 16;
+          const metrics = this.measureText(value);
+          let textWidth = Number(metrics.width) || 0;
+          if (maxWidth && textWidth > maxWidth) textWidth = maxWidth;
+          const align = this.textAlign;
+          let left = x;
+          if (align === 'center') left = x - textWidth / 2;
+          else if (align === 'right' || align === 'end') left = x - textWidth;
+          let top = y - fontPx * 0.8;
+          if (this.textBaseline === 'top' || this.textBaseline === 'hanging') top = y;
+          else if (this.textBaseline === 'middle') top = y - fontPx * 0.5;
+          else if (this.textBaseline === 'bottom' || this.textBaseline === 'ideographic') top = y - fontPx;
+          let box = { left, top, right: left + textWidth, bottom: top + fontPx * 1.2 };
+          if (typeof this.getTransform === 'function') {
+            box = transformRectWithMatrix(this.getTransform(), box.left, box.top, box.right, box.bottom);
+          }
+          const normalized = compactText(value);
+          records.push({
+            sceneIndex: currentScene.index,
+            sceneTextNorm: currentScene.textNorm,
+            text: value,
+            normalized,
+            left: box.left,
+            top: box.top,
+            right: box.right,
+            bottom: box.bottom,
+            isBottom: box.top > height * 0.55,
+            matched: normalized.length > 0 && currentScene.textNorm.includes(normalized),
+          });
+        }
+      }
+    } catch (err) {
+      // 探针记录失败不影响原绘制
+    }
+    return originalFillText.apply(this, arguments);
+  };
+
+  try {
+    for (let i = 0; i < scenes.length; i++) {
+      const scene = scenes[i];
+      const textNorm = compactText(scene.text);
+      currentScene = { index: i, textNorm };
+      const sampleTime = Math.min(Math.max(0, duration - 1 / Math.max(1, fps)), scene.start + Math.min(0.55, scene.duration / 2));
+      await win.renderFrame(sampleTime);
+    }
+  } catch (err) {
+    runtimeError = err;
+  } finally {
+    proto.fillText = originalFillText;
+  }
+
+  const bottomRecords = records.filter((record) => record.isBottom);
+  const sceneCountWithText = scenes.filter((scene) => compactText(scene.text).length > 0).length;
+  const matchedScenes = new Set(bottomRecords.filter((record) => record.matched).map((record) => record.sceneIndex));
+  const missingScenes = scenes
+    .map((scene, index) => ({ scene, index }))
+    .filter(({ scene, index }) => compactText(scene.text).length > 0 && !matchedScenes.has(index))
+    .map(({ scene, index }) => `${index + 1}（${truncateLabel(scene.text, 12)}）`);
+  const marginX = width * 0.05;
+  const marginBottom = height * 0.015;
+  const violations = [];
+  bottomRecords.forEach((record) => {
+    const reasons = [];
+    if (record.left < marginX) reasons.push('左边距不足');
+    if (record.right > width - marginX) reasons.push('右边距不足');
+    if (record.bottom > height - marginBottom) reasons.push('底部越界');
+    if (record.top < 0) reasons.push('顶部越界');
+    if (reasons.length) {
+      violations.push({
+        sceneIndex: record.sceneIndex,
+        text: truncateLabel(record.text, 18),
+        reasons: reasons.join('、'),
+      });
+    }
+  });
+
+  if (runtimeError) {
+    return { status: 'fail', detail: `字幕抽查时 renderFrame 抛错：${runtimeError.message || runtimeError}` };
+  }
+  if (!bottomRecords.length) {
+    return {
+      status: 'warn',
+      detail: `抽样 ${scenes.length} 个场景；没有检测到 fillText 底部文本，无法验证字幕是否越界（可能用图片、描边或特殊绘制）。`,
+    };
+  }
+  if (violations.length) {
+    const examples = violations.slice(0, 3).map((item) => `第 ${item.sceneIndex + 1} 句「${item.text}」${item.reasons}`).join('；');
+    return {
+      status: 'fail',
+      detail: `抽样 ${scenes.length} 场；底部文本 ${bottomRecords.length} 条；字幕匹配 ${matchedScenes.size}/${sceneCountWithText} 场；越界 ${violations.length} 条。例：${examples}。安全边距按左右 5%、底部 1.5% 计算。`,
+    };
+  }
+  if (missingScenes.length) {
+    return {
+      status: 'warn',
+      detail: `抽样 ${scenes.length} 场；底部文本 ${bottomRecords.length} 条，未发现越界；但有 ${missingScenes.length} 场没有匹配到字幕文本：${missingScenes.slice(0, 5).join('、')}。`,
+    };
+  }
+  return {
+    status: 'pass',
+    detail: `抽样 ${scenes.length} 场；底部文本 ${bottomRecords.length} 条，字幕匹配 ${matchedScenes.size}/${sceneCountWithText} 场；未发现越界（fillText 自动抽查，安全边距左右 5%、底部 1.5%）。`,
+  };
+}
+
+function sampleCanvasStats(canvas) {
+  const sample = document.createElement('canvas');
+  sample.width = 96;
+  sample.height = 54;
+  const ctx = sample.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, sample.width, sample.height);
+  ctx.drawImage(canvas, 0, 0, sample.width, sample.height);
+  const data = ctx.getImageData(0, 0, sample.width, sample.height).data;
+  const luma = new Float32Array(sample.width * sample.height);
+  let sum = 0;
+  let sumSq = 0;
+  let min = 255;
+  let max = 0;
+  for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+    const value = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    luma[j] = value;
+    sum += value;
+    sumSq += value * value;
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+  const mean = sum / luma.length;
+  const variance = Math.max(0, sumSq / luma.length - mean * mean);
+  return { luma, mean, stddev: Math.sqrt(variance), range: max - min };
+}
+
+function lumaDifferenceRatio(a, b) {
+  if (!a || !b || a.length !== b.length) return 1;
+  let changed = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (Math.abs(a[i] - b[i]) > 12) changed += 1;
+  }
+  return changed / a.length;
+}
+
+async function checkCodeFirstLast(win, canvas, duration, fps) {
+  const errors = [];
+  let first = null;
+  let last = null;
+  try {
+    await win.renderFrame(0);
+    first = sampleCanvasStats(canvas);
+  } catch (err) {
+    errors.push(`首帧：${err.message || err}`);
+  }
+  try {
+    await win.renderFrame(Math.max(0, duration - 1 / Math.max(1, fps)));
+    last = sampleCanvasStats(canvas);
+  } catch (err) {
+    errors.push(`尾帧：${err.message || err}`);
+  }
+  if (errors.length) {
+    return { status: 'warn', detail: `无法完成像素检查：${errors.join('；')}` };
+  }
+  const firstBlank = first.stddev < 1.5 && first.range < 12;
+  const lastBlank = last.stddev < 1.5 && last.range < 12;
+  const sameRatio = lumaDifferenceRatio(first.luma, last.luma);
+  const details = [`首帧${firstBlank ? '接近空白' : '有内容'}（亮度范围 ${first.range.toFixed(0)}，标准差 ${first.stddev.toFixed(1)}）`, `尾帧${lastBlank ? '接近空白' : '有内容'}（亮度范围 ${last.range.toFixed(0)}，标准差 ${last.stddev.toFixed(1)}）`, `首尾差异 ${(sameRatio * 100).toFixed(1)}%`];
+  if (firstBlank || lastBlank) {
+    return { status: 'fail', detail: details.join('；') + '；首帧或尾帧几乎为空。' };
+  }
+  if (sameRatio < 0.005) {
+    return { status: 'warn', detail: details.join('；') + '；首尾帧几乎相同，可能动画没有覆盖到最后一帧。' };
+  }
+  return { status: 'pass', detail: details.join('；') + '。' };
+}
+
+async function validateCodeOutput({ win, canvas, cfg, duration, rawScenes, totalFrames, chosen, blobSize }) {
+  const checks = [];
+  const version = currentVersionInfo();
+  let meta = {};
+  try {
+    meta = win.__video || {};
+  } catch (err) {
+    meta = {};
+  }
+  const coverage = analyzeSceneCoverage(rawScenes, duration);
+  const targetDuration = cfg.duration;
+  const outputDuration = totalFrames / cfg.fps;
+  const canvasOk = canvas.width === cfg.width && canvas.height === cfg.height;
+  const metaWidth = Number(meta.width);
+  const metaHeight = Number(meta.height);
+  const metaFps = Number(meta.fps);
+  const metaOk = Number.isFinite(metaWidth) && Number.isFinite(metaHeight) && Number.isFinite(metaFps);
+  const formatMismatch = metaOk && (metaWidth !== cfg.width || metaHeight !== cfg.height || metaFps !== cfg.fps);
+  const targetMismatch = Math.abs(targetDuration - duration) > 0.5;
+  const closureOk = coverage.closed && Math.abs(outputDuration - duration) <= 0.05;
+
+  let durationDetail = `目标 ${targetDuration} 秒；代码声明 ${duration.toFixed(2)} 秒；输出 ${totalFrames} 帧 = ${outputDuration.toFixed(2)} 秒；scenes ${coverage.firstStart === null ? '无' : coverage.firstStart.toFixed(2)} → ${coverage.lastEnd === null ? '无' : coverage.lastEnd.toFixed(2)} 秒`;
+  let durationStatus = closureOk ? (targetMismatch ? 'warn' : 'pass') : 'fail';
+  if (!coverage.validCount) {
+    durationStatus = 'fail';
+    durationDetail += '；没有有效 scenes，无法确认闭合。';
+  } else if (!closureOk) {
+    durationDetail += '；时间范围没有闭合到声明时长。';
+  } else if (targetMismatch) {
+    durationDetail += '；代码时长与页面目标不一致，已按代码时长渲染。';
+  }
+  checks.push(makeReceiptCheck('duration', '时长闭合', durationStatus, durationDetail));
+
+  let formatStatus = 'pass';
+  let formatDetail = `画布 ${canvas.width}×${canvas.height}；目标 ${cfg.width}×${cfg.height}@${cfg.fps}fps；输出 ${cfg.width}×${cfg.height}@${cfg.fps}fps · ${codecDisplayName(chosen)}`;
+  if (!canvasOk) {
+    formatStatus = 'fail';
+    formatDetail += '；画布分辨率与目标不一致。';
+  } else if (!metaOk) {
+    formatStatus = 'warn';
+    formatDetail += '；代码没有声明完整的 __video.width/height/fps。';
+  } else if (formatMismatch) {
+    formatStatus = 'fail';
+    formatDetail += `；代码声明 ${metaWidth}×${metaHeight}@${metaFps}fps，与目标不一致。`;
+  } else {
+    formatDetail += `；代码声明 ${metaWidth}×${metaHeight}@${metaFps}fps`;
+  }
+  checks.push(makeReceiptCheck('format', '帧率 / 分辨率', formatStatus, formatDetail));
+
+  const gapText = coverage.gaps.length
+    ? coverage.gaps.slice(0, 4).map((gap) => `${gap.start.toFixed(2)}–${gap.end.toFixed(2)}s`).join('、')
+    : '无';
+  const overlapText = coverage.overlaps.length
+    ? coverage.overlaps.slice(0, 4).map((overlap) => `${overlap.start.toFixed(2)}–${overlap.end.toFixed(2)}s`).join('、')
+    : '无';
+  const coverageStatus = coverage.invalid || coverage.gaps.length || coverage.overlaps.length ? 'fail' : 'pass';
+  checks.push(makeReceiptCheck('scenes', '场景无重叠 / 空洞', coverageStatus, `有效场景 ${coverage.validCount}/${coverage.count}；无效 ${coverage.invalid}；空洞 ${coverage.gaps.length}（${gapText}）；重叠 ${coverage.overlaps.length}（${overlapText}）。`));
+
+  let subtitleCheck;
+  try {
+    const scenes = normalizeReviewScenes(rawScenes, duration);
+    subtitleCheck = await probeCodeSubtitleBounds(win, scenes, duration, cfg.fps, canvas);
+  } catch (err) {
+    subtitleCheck = { status: 'warn', detail: `字幕抽查失败：${err.message || err}` };
+  }
+  checks.push(makeReceiptCheck('subtitle', '字幕不越界', subtitleCheck.status, subtitleCheck.detail));
+
+  let firstLastCheck;
+  try {
+    firstLastCheck = await checkCodeFirstLast(win, canvas, duration, cfg.fps);
+  } catch (err) {
+    firstLastCheck = { status: 'warn', detail: `首尾帧抽查失败：${err.message || err}` };
+  }
+  checks.push(makeReceiptCheck('first_last', '首尾帧', firstLastCheck.status, firstLastCheck.detail));
+
+  checks.push(makeReceiptCheck('runtime', 'HTML 运行', 'pass', '原渲染完成；代码加载和 renderFrame 逐帧渲染未抛出异常。'));
+
+  const overall = receiptOverall(checks);
+  return {
+    kind: 'code',
+    label: '代码渲染',
+    createdAt: new Date().toISOString(),
+    overall,
+    meta: {
+      duration,
+      targetDuration,
+      width: cfg.width,
+      height: cfg.height,
+      fps: cfg.fps,
+      frameCount: totalFrames,
+      outputDuration,
+      codec: codecDisplayName(chosen),
+      fileSizeMB: blobSize / 1024 / 1024,
+      versionFingerprint: version.fingerprint,
+    },
+    checks,
+  };
+}
+
+function buildCodeReceiptFailure(error) {
+  const check = makeReceiptCheck('runtime', 'HTML 运行', 'fail', `渲染失败，未生成成片回执：${error && error.message ? error.message : error}`);
+  return {
+    kind: 'code',
+    label: '代码渲染',
+    createdAt: new Date().toISOString(),
+    overall: 'fail',
+    meta: { versionFingerprint: currentVersionInfo().fingerprint },
+    checks: [check],
+  };
+}
+
+function analyzeTimelineCoverage() {
+  const duration = timeline.duration;
+  const intervals = [];
+  const overlaps = [];
+  let totalClips = 0;
+  let invalidRefs = 0;
+  let invalidTimes = 0;
+  TIMELINE_TRACKS.forEach((trackDef) => {
+    const clips = [...timeline.tracks[trackDef.id]]
+      .filter((clip) => {
+        if (!timelineAssetsById.has(clip.assetId)) invalidRefs += 1;
+        return true;
+      })
+      .map((clip) => ({ ...clip }))
+      .sort((a, b) => a.start - b.start);
+    let previousEnd = -Infinity;
+    clips.forEach((clip) => {
+      totalClips += 1;
+      if (!Number.isFinite(clip.start) || !Number.isFinite(clip.duration) || clip.start < 0 || clip.duration <= 0) {
+        invalidTimes += 1;
+        return;
+      }
+      if (clip.start < previousEnd - 0.05) overlaps.push({ track: trackDef.name, start: clip.start, end: Math.min(previousEnd, clip.start + clip.duration) });
+      previousEnd = Math.max(previousEnd, clip.start + clip.duration);
+      intervals.push([clip.start, clip.start + clip.duration]);
+    });
+  });
+  intervals.sort((a, b) => a[0] - b[0]);
+  const gaps = [];
+  let cursor = 0;
+  intervals.forEach(([start, end]) => {
+    if (start > cursor + 0.05) gaps.push({ start: cursor, end: start });
+    cursor = Math.max(cursor, end);
+  });
+  if (cursor < duration - 0.05) gaps.push({ start: cursor, end: duration });
+  return { totalClips, invalidRefs, invalidTimes, overlaps, gaps, duration };
+}
+
+async function checkTimelineFirstLast(duration, width, height, fps) {
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = width;
+  probeCanvas.height = height;
+  const ctx = probeCanvas.getContext('2d');
+  let first = null;
+  let last = null;
+  try {
+    await renderTimelineFrame(0, ctx, width, height);
+    first = sampleCanvasStats(probeCanvas);
+    await renderTimelineFrame(Math.max(0, duration - 1 / Math.max(1, fps)), ctx, width, height);
+    last = sampleCanvasStats(probeCanvas);
+  } catch (err) {
+    return { status: 'warn', detail: `无法对时间轴首尾帧做像素抽查：${err.message || err}` };
+  }
+  const firstBlank = first.stddev < 1.5 && first.range < 12;
+  const lastBlank = last.stddev < 1.5 && last.range < 12;
+  const sameRatio = lumaDifferenceRatio(first.luma, last.luma);
+  const details = [`首帧${firstBlank ? '接近空白' : '有内容'}（亮度范围 ${first.range.toFixed(0)}，标准差 ${first.stddev.toFixed(1)}）`, `尾帧${lastBlank ? '接近空白' : '有内容'}（亮度范围 ${last.range.toFixed(0)}，标准差 ${last.stddev.toFixed(1)}）`, `首尾差异 ${(sameRatio * 100).toFixed(1)}%`];
+  if (firstBlank || lastBlank) return { status: 'fail', detail: details.join('；') + '；首帧或尾帧几乎为空。' };
+  if (sameRatio < 0.005) return { status: 'warn', detail: details.join('；') + '；首尾帧几乎相同。' };
+  return { status: 'pass', detail: details.join('；') + '。' };
+}
+
+function aggregateTimelineSubtitleCheck() {
+  const sourceIds = new Set();
+  TIMELINE_TRACKS.forEach((trackDef) => {
+    timeline.tracks[trackDef.id].forEach((clip) => {
+      const asset = timelineAssetsById.get(clip.assetId);
+      if (asset) sourceIds.add(asset.sourceId);
+    });
+  });
+  if (!sourceIds.size) return { status: 'warn', detail: '时间轴里没有可识别的片源。' };
+  let pass = 0;
+  let warn = 0;
+  let fail = 0;
+  let missing = 0;
+  const failures = [];
+  sourceIds.forEach((sourceId) => {
+    const source = timelineSources.get(sourceId);
+    const receipt = source && source.receipt;
+    const subtitleCheck = receipt && Array.isArray(receipt.checks)
+      ? receipt.checks.find((check) => check.id === 'subtitle')
+      : null;
+    if (!subtitleCheck) {
+      missing += 1;
+      return;
+    }
+    if (subtitleCheck.status === 'pass') pass += 1;
+    else if (subtitleCheck.status === 'warn') warn += 1;
+    else {
+      fail += 1;
+      failures.push(sourceId);
+    }
+  });
+  const detail = `片源 ${sourceIds.size} 个：字幕回执通过 ${pass}，注意 ${warn}，未通过 ${fail}，缺回执 ${missing}。${failures.length ? `未通过片源：${failures.join('、')}。` : ''}`;
+  if (fail) return { status: 'fail', detail };
+  if (warn || missing) return { status: 'warn', detail };
+  return { status: 'pass', detail: detail + ' 这是对片源回执的汇总，不是对时间轴合成帧的逐帧 OCR。' };
+}
+
+async function validateTimelineOutput({ duration, width, height, fps, totalFrames, chosen, blobSize }) {
+  const checks = [];
+  const version = currentVersionInfo();
+  const outputDuration = totalFrames / fps;
+  const durationStatus = Math.abs(outputDuration - duration) <= 0.05 ? 'pass' : 'fail';
+  checks.push(makeReceiptCheck('duration', '时长闭合', durationStatus, `时间轴总时长 ${duration.toFixed(2)} 秒；输出 ${totalFrames} 帧 = ${outputDuration.toFixed(2)} 秒。`));
+
+  const formatStatus = width > 0 && height > 0 && fps > 0 ? 'pass' : 'fail';
+  checks.push(makeReceiptCheck('format', '帧率 / 分辨率', formatStatus, `时间轴输出 ${width}×${height}@${fps}fps · ${codecDisplayName(chosen)}；${timeline.tracks.main.length + timeline.tracks.overlay.length} 个片段。`));
+
+  const coverage = analyzeTimelineCoverage();
+  let coverageStatus = 'pass';
+  let coverageDetail = `片段 ${coverage.totalClips} 个；无效素材引用 ${coverage.invalidRefs}；无效时间 ${coverage.invalidTimes}；同轨重叠 ${coverage.overlaps.length}；全轨空洞 ${coverage.gaps.length}。`;
+  if (coverage.invalidRefs || coverage.invalidTimes) coverageStatus = 'fail';
+  else if (coverage.overlaps.length || coverage.gaps.length) coverageStatus = 'warn';
+  if (coverage.gaps.length) {
+    coverageDetail += ` 空洞示例：${coverage.gaps.slice(0, 3).map((gap) => `${gap.start.toFixed(2)}–${gap.end.toFixed(2)}s`).join('、')}。`;
+  }
+  if (coverage.overlaps.length) {
+    coverageDetail += ` 重叠示例：${coverage.overlaps.slice(0, 3).map((item) => `${item.track} ${item.start.toFixed(2)}–${item.end.toFixed(2)}s`).join('、')}。`;
+  }
+  checks.push(makeReceiptCheck('scenes', '片段无重叠 / 空洞', coverageStatus, coverageDetail));
+
+  const subtitleCheck = aggregateTimelineSubtitleCheck();
+  checks.push(makeReceiptCheck('subtitle', '字幕不越界（片源回执）', subtitleCheck.status, subtitleCheck.detail));
+
+  let firstLastCheck;
+  try {
+    firstLastCheck = await checkTimelineFirstLast(duration, width, height, fps);
+  } catch (err) {
+    firstLastCheck = { status: 'warn', detail: `首尾帧抽查失败：${err.message || err}` };
+  }
+  checks.push(makeReceiptCheck('first_last', '首尾帧', firstLastCheck.status, firstLastCheck.detail));
+
+  checks.push(makeReceiptCheck('runtime', '时间轴运行', 'pass', '时间轴源素材已加载；逐帧合成和 MP4 编码未抛出异常。'));
+
+  return {
+    kind: 'timeline',
+    label: '时间轴导出',
+    createdAt: new Date().toISOString(),
+    overall: receiptOverall(checks),
+    meta: {
+      duration,
+      targetDuration: duration,
+      width,
+      height,
+      fps,
+      frameCount: totalFrames,
+      outputDuration,
+      codec: codecDisplayName(chosen),
+      fileSizeMB: blobSize / 1024 / 1024,
+      versionFingerprint: version.fingerprint,
+    },
+    checks,
+  };
+}
+
+function buildTimelineReceiptFailure(error) {
+  const check = makeReceiptCheck('runtime', '时间轴运行', 'fail', `时间轴导出失败，未生成成片回执：${error && error.message ? error.message : error}`);
+  return {
+    kind: 'timeline',
+    label: '时间轴导出',
+    createdAt: new Date().toISOString(),
+    overall: 'fail',
+    meta: { versionFingerprint: currentVersionInfo().fingerprint },
+    checks: [check],
+  };
+}
+
+function feedbackNumber(el) {
+  const raw = String(el.value || '').trim();
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : null;
+}
+
+function todayLocalDate() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function currentShotSummary() {
+  const scenes = latestReview && Array.isArray(latestReview.scenes)
+    ? latestReview.scenes
+    : (Array.isArray(latestScenes) ? latestScenes : []);
+  const shots = scenes
+    .map((scene) => (scene && scene.shot ? String(scene.shot).trim() : ''))
+    .filter(Boolean);
+  return shots.join(' → ');
+}
+
+function renderFeedbackRecords() {
+  els.fbRecords.textContent = '';
+  if (!feedbackRecords.length) {
+    const empty = document.createElement('p');
+    empty.className = 'feedback-empty';
+    empty.textContent = '还没有发布记录。渲染一条片后，点「用当前片子预填」，发布后再回来记数据。';
+    els.fbRecords.appendChild(empty);
+    return;
+  }
+  feedbackRecords.forEach((record) => {
+    const card = document.createElement('article');
+    card.className = 'feedback-record';
+    const head = document.createElement('div');
+    head.className = 'feedback-record-head';
+    const title = document.createElement('h3');
+    title.textContent = record.topic || '（未填选题）';
+    const date = document.createElement('span');
+    date.className = 'hint';
+    date.textContent = record.published || '';
+    head.append(title, date);
+    const versionLine = document.createElement('div');
+    versionLine.className = 'feedback-record-meta';
+    versionLine.textContent = `版本指纹：${record.versionFingerprint || '—'}${record.id ? ` · 记录 ID：${record.id}` : ''}`;
+    card.append(head, versionLine);
+
+    const addLine = (prefix, value) => {
+      if (!value) return;
+      const line = document.createElement('div');
+      line.className = 'feedback-line';
+      line.textContent = `${prefix}${value}`;
+      card.appendChild(line);
+    };
+    addLine('钩子：', record.hook);
+    addLine('镜头卡 / 版本：', record.shots);
+    addLine('封面：', record.cover);
+    if (record.platform) addLine('平台：', record.platform);
+
+    const metrics = document.createElement('div');
+    metrics.className = 'feedback-metrics';
+    const addChip = (label, value, suffix = '') => {
+      const chip = document.createElement('span');
+      chip.className = 'feedback-chip';
+      chip.textContent = `${label} ${value === null || value === undefined || value === '' ? '—' : value}${value === null || value === undefined || value === '' ? '' : suffix}`;
+      metrics.appendChild(chip);
+    };
+    addChip('播放', record.views);
+    addChip('完播', record.completion, '%');
+    addChip('收藏', record.favorites);
+    addChip('评论', record.comments);
+    addChip('分享', record.shares);
+    card.appendChild(metrics);
+
+    addLine('评论疑问 / 观察：', record.questions);
+    addLine('本版只改：', record.variable);
+    addLine('下一版只改：', record.nextVariable);
+
+    const actions = document.createElement('div');
+    actions.className = 'feedback-record-actions';
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.textContent = '编辑';
+    edit.addEventListener('click', () => editFeedbackRecord(record.id));
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'danger';
+    remove.textContent = '删除';
+    remove.addEventListener('click', () => deleteFeedbackRecord(record.id));
+    actions.append(edit, remove);
+    card.appendChild(actions);
+    els.fbRecords.appendChild(card);
+  });
+}
+
+function resetFeedbackForm() {
+  feedbackEditingId = null;
+  feedbackVersionMeta = null;
+  feedbackSourceId = null;
+  els.fbId.value = '';
+  [
+    'fbTopic', 'fbHook', 'fbShots', 'fbVersion', 'fbCover', 'fbPlatform',
+    'fbPublished', 'fbViews', 'fbCompletion', 'fbFavorites', 'fbComments',
+    'fbShares', 'fbQuestions', 'fbVariable', 'fbNextVariable',
+  ].forEach((key) => {
+    if (els[key]) els[key].value = '';
+  });
+  els.fbStatus.textContent = '';
+}
+
+function prefillFeedbackFromCurrent() {
+  const version = currentVersionInfo();
+  els.fbTopic.value = els.topic.value || '';
+  const scenes = latestReview && Array.isArray(latestReview.scenes)
+    ? latestReview.scenes
+    : (Array.isArray(latestScenes) ? latestScenes : []);
+  const hook = scenes.length && scenes[0] ? (scenes[0].text || '') : '';
+  els.fbHook.value = hook;
+  const shotSequence = currentShotSummary();
+  els.fbShots.value = shotSequence
+    ? `镜头卡库 ${SHOT_CARD_LIBRARY_VERSION} · ${shotSequence}`
+    : `镜头卡库 ${SHOT_CARD_LIBRARY_VERSION} · 尚未预填镜头卡`;
+  els.fbVersion.value = version.fingerprint;
+  feedbackVersionMeta = version;
+  feedbackSourceId = latestSourceId;
+  feedbackEditingId = null;
+  els.fbId.value = '';
+  if (!els.fbPublished.value) els.fbPublished.value = todayLocalDate();
+  if (!els.fbVariable.value && feedbackRecords.length) {
+    const latestRecord = feedbackRecords[0];
+    if (latestRecord && latestRecord.nextVariable) els.fbVariable.value = latestRecord.nextVariable;
+  }
+  els.fbStatus.textContent = scenes.length
+    ? '已用当前片子预填选题、钩子、镜头卡和版本指纹；发布后补上互动数据。'
+    : '已预填选题和版本指纹；还没生成体检，所以钩子和镜头卡为空。';
+}
+
+function saveFeedbackRecord() {
+  const topic = els.fbTopic.value.trim();
+  if (!topic) {
+    els.fbStatus.textContent = '先填选题，或者点「用当前片子预填」。';
+    return;
+  }
+  const id = els.fbId.value || `fb-${Date.now().toString(36)}`;
+  const existingIndex = feedbackRecords.findIndex((record) => record.id === id);
+  const previous = existingIndex >= 0 ? feedbackRecords[existingIndex] : null;
+  const now = new Date().toISOString();
+  const version = feedbackVersionMeta || currentVersionInfo();
+  const versionFingerprint = els.fbVersion.value.trim() || version.fingerprint;
+  els.fbVersion.value = versionFingerprint;
+  const record = {
+    id,
+    createdAt: previous ? previous.createdAt : now,
+    updatedAt: now,
+    topic,
+    hook: els.fbHook.value.trim(),
+    shots: els.fbShots.value.trim(),
+    versionFingerprint,
+    versionMeta: feedbackVersionMeta || (version.fingerprint === versionFingerprint ? version : null),
+    sourceId: feedbackSourceId || latestSourceId || null,
+    cover: els.fbCover.value.trim(),
+    platform: els.fbPlatform.value.trim(),
+    published: els.fbPublished.value || '',
+    views: feedbackNumber(els.fbViews),
+    completion: feedbackNumber(els.fbCompletion),
+    favorites: feedbackNumber(els.fbFavorites),
+    comments: feedbackNumber(els.fbComments),
+    shares: feedbackNumber(els.fbShares),
+    questions: els.fbQuestions.value.trim(),
+    variable: els.fbVariable.value.trim(),
+    nextVariable: els.fbNextVariable.value.trim(),
+  };
+  if (existingIndex >= 0) feedbackRecords.splice(existingIndex, 1, record);
+  else feedbackRecords.unshift(record);
+  feedbackEditingId = id;
+  els.fbId.value = id;
+  renderFeedbackRecords();
+  els.fbStatus.textContent = existingIndex >= 0 ? '记录已更新。' : '记录已保存。';
+  scheduleWorkspaceSave();
+}
+
+function editFeedbackRecord(id) {
+  const record = feedbackRecords.find((item) => item.id === id);
+  if (!record) return;
+  feedbackEditingId = id;
+  feedbackVersionMeta = record.versionMeta || null;
+  feedbackSourceId = record.sourceId || null;
+  els.fbId.value = id;
+  els.fbTopic.value = record.topic || '';
+  els.fbHook.value = record.hook || '';
+  els.fbShots.value = record.shots || '';
+  els.fbVersion.value = record.versionFingerprint || '';
+  els.fbCover.value = record.cover || '';
+  els.fbPlatform.value = record.platform || '';
+  els.fbPublished.value = record.published || '';
+  els.fbViews.value = record.views === null || record.views === undefined ? '' : String(record.views);
+  els.fbCompletion.value = record.completion === null || record.completion === undefined ? '' : String(record.completion);
+  els.fbFavorites.value = record.favorites === null || record.favorites === undefined ? '' : String(record.favorites);
+  els.fbComments.value = record.comments === null || record.comments === undefined ? '' : String(record.comments);
+  els.fbShares.value = record.shares === null || record.shares === undefined ? '' : String(record.shares);
+  els.fbQuestions.value = record.questions || '';
+  els.fbVariable.value = record.variable || '';
+  els.fbNextVariable.value = record.nextVariable || '';
+  els.fbStatus.textContent = '正在编辑已有记录。';
+  els.feedbackCard?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function deleteFeedbackRecord(id) {
+  if (!window.confirm('删除这条发布记录？')) return;
+  feedbackRecords = feedbackRecords.filter((record) => record.id !== id);
+  if (feedbackEditingId === id) {
+    resetFeedbackForm();
+    els.fbStatus.textContent = '记录已删除。';
+  }
+  renderFeedbackRecords();
+  scheduleWorkspaceSave();
+}
+
+function collectWorkspace() {
+  const version = currentVersionInfo();
+  return {
+    schemaVersion: WORKSPACE_SCHEMA_VERSION,
+    appVersion: APP_VERSION,
+    savedAt: new Date().toISOString(),
+    fields: {
+      duration: els.duration.value,
+      topic: els.topic.value,
+      audience: els.audience.value,
+      stuck: els.stuck.value,
+      style: els.style.value,
+      resolution: els.resolution.value,
+      fps: els.fps.value,
+    },
+    selectedStyleId,
+    prompt: els.prompt.value,
+    code: els.code.value,
+    version,
+    latestScenes,
+    latestReview,
+    latestReceipt,
+    latestSourceId,
+    sources: [...timelineSources.values()].map((source) => ({ ...source })),
+    assets: timelineAssets.map((asset) => ({
+      id: asset.id,
+      sourceId: asset.sourceId,
+      kind: asset.kind,
+      sceneIndex: asset.sceneIndex,
+      name: asset.name,
+      sourceIn: asset.sourceIn,
+      duration: asset.duration,
+      thumbnail: asset.thumbnail,
+      size: asset.size,
+      createdAt: asset.createdAt,
+    })),
+    timeline: {
+      tracks: {
+        main: timeline.tracks.main.map((clip) => ({ ...clip })),
+        overlay: timeline.tracks.overlay.map((clip) => ({ ...clip })),
+      },
+      selectedClipId: timeline.selectedClipId,
+      activeTrack: timeline.activeTrack,
+      playhead: timeline.playhead,
+      duration: timeline.duration,
+      project: { ...timeline.project },
+      projectSet: timeline.projectSet,
+    },
+    counters: {
+      source: timelineSourceCounter,
+      asset: timelineAssetCounter,
+      clip: timelineClipCounter,
+    },
+    feedbackRecords: feedbackRecords.map((record) => ({ ...record })),
+  };
+}
+
+function openWorkbenchDb() {
+  if (!('indexedDB' in window)) {
+    return Promise.reject(new Error('当前浏览器不支持 IndexedDB，自动保存不可用；请使用「导出工程文件」。'));
+  }
+  if (!workbenchDbPromise) {
+    workbenchDbPromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open('video-workbench', 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('workspace')) db.createObjectStore('workspace');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('无法打开本地工程数据库'));
+    });
+  }
+  return workbenchDbPromise;
+}
+
+async function writeWorkspaceToDb(data) {
+  const db = await openWorkbenchDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('workspace', 'readwrite');
+    tx.objectStore('workspace').put(data, 'current');
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('保存失败'));
+    tx.onabort = () => reject(tx.error || new Error('保存被中止'));
+  });
+}
+
+async function readWorkspaceFromDb() {
+  const db = await openWorkbenchDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('workspace', 'readonly');
+    const request = tx.objectStore('workspace').get('current');
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error('读取失败'));
+  });
+}
+
+function scheduleWorkspaceSave(delay = 350) {
+  if (!workspaceReady || workspaceRestoring) return;
+  updateVersionFingerprint();
+  if (els.saveHint) els.saveHint.textContent = '自动保存中…';
+  if (workspaceSaveTimer) clearTimeout(workspaceSaveTimer);
+  workspaceSaveTimer = setTimeout(() => {
+    workspaceSaveTimer = null;
+    saveWorkspaceNow();
+  }, delay);
+}
+
+async function saveWorkspaceNow() {
+  if (!workspaceReady || workspaceRestoring) return;
+  if (workspaceSaving) {
+    workspaceSaveQueued = true;
+    return;
+  }
+  workspaceSaving = true;
+  try {
+    const data = collectWorkspace();
+    await writeWorkspaceToDb(data);
+    const now = new Date();
+    if (els.saveHint) {
+      els.saveHint.textContent = `已自动保存 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    }
+  } catch (err) {
+    if (els.saveHint) els.saveHint.textContent = `自动保存失败：${err && err.message ? err.message : err}（请用「导出工程文件」）`;
+  } finally {
+    workspaceSaving = false;
+    if (workspaceSaveQueued) {
+      workspaceSaveQueued = false;
+      scheduleWorkspaceSave(0);
+    }
+  }
+}
+
+async function restoreWorkspace(data) {
+  if (!data || typeof data !== 'object') return false;
+  workspaceRestoring = true;
+  try {
+    const fields = data.fields || {};
+    if (fields.duration !== undefined) els.duration.value = fields.duration;
+    if (fields.topic !== undefined) els.topic.value = fields.topic;
+    if (fields.audience !== undefined) els.audience.value = fields.audience;
+    if (fields.stuck !== undefined) els.stuck.value = fields.stuck;
+    if (fields.style !== undefined) els.style.value = fields.style;
+    if (fields.resolution) els.resolution.value = fields.resolution;
+    if (fields.fps) els.fps.value = fields.fps;
+    if (data.selectedStyleId && STYLE_PRESETS.some((preset) => preset.id === data.selectedStyleId)) {
+      selectedStyleId = data.selectedStyleId;
+    } else {
+      selectedStyleId = 'auto';
+    }
+    if (data.code !== undefined) els.code.value = data.code;
+
+    timeline.tracks = { main: [], overlay: [] };
+    timelineSourceStages.forEach((record) => {
+      if (record.iframe) record.iframe.remove();
+    });
+    timelineSourceStages.clear();
+    timelineSources.clear();
+    timelineAssets.length = 0;
+    timelineAssetsById.clear();
+
+    const sources = Array.isArray(data.sources) ? data.sources : [];
+    sources.forEach((source) => {
+      if (!source || !source.id || typeof source.html !== 'string') return;
+      timelineSources.set(source.id, { ...source });
+    });
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    assets.forEach((asset) => {
+      if (!asset || !asset.id || !timelineSources.has(asset.sourceId)) return;
+      const restored = { ...asset, blobUrl: null };
+      timelineAssets.push(restored);
+      timelineAssetsById.set(restored.id, restored);
+    });
+
+    const savedTimeline = data.timeline || {};
+    const savedTracks = savedTimeline.tracks || {};
+    ['main', 'overlay'].forEach((trackId) => {
+      const clips = Array.isArray(savedTracks[trackId]) ? savedTracks[trackId] : [];
+      timeline.tracks[trackId] = clips
+        .filter((clip) => clip && timelineAssetsById.has(clip.assetId))
+        .map((clip) => ({
+          id: clip.id || `clip-restored-${Math.random().toString(36).slice(2, 8)}`,
+          assetId: clip.assetId,
+          trackId,
+          start: Number(clip.start) || 0,
+          in: Number(clip.in) || 0,
+          duration: Number(clip.duration) || 0,
+        }))
+        .filter((clip) => clip.duration > 0);
+    });
+    timeline.selectedClipId = savedTimeline.selectedClipId || null;
+    timeline.activeTrack = savedTimeline.activeTrack === 'overlay' ? 'overlay' : 'main';
+    timeline.playhead = Number(savedTimeline.playhead) || 0;
+    timeline.project = savedTimeline.project && savedTimeline.project.width && savedTimeline.project.height
+      ? {
+        width: Number(savedTimeline.project.width) || 1920,
+        height: Number(savedTimeline.project.height) || 1080,
+        fps: Number(savedTimeline.project.fps) || 30,
+      }
+      : { width: 1920, height: 1080, fps: 30 };
+    timeline.projectSet = !!savedTimeline.projectSet;
+    timeline.duration = Number(savedTimeline.duration) || 0;
+    recalcTimelineDuration();
+
+    const numericSuffix = (id) => Number(String(id || '').split('-').pop()) || 0;
+    timelineSourceCounter = Math.max(Number(data.counters && data.counters.source) || 0, ...[...timelineSources.keys()].map(numericSuffix));
+    timelineAssetCounter = Math.max(Number(data.counters && data.counters.asset) || 0, ...timelineAssets.map((asset) => numericSuffix(asset.id)));
+    timelineClipCounter = Math.max(
+      Number(data.counters && data.counters.clip) || 0,
+      ...timeline.tracks.main.map((clip) => numericSuffix(clip.id)),
+      ...timeline.tracks.overlay.map((clip) => numericSuffix(clip.id)),
+    );
+
+    latestScenes = Array.isArray(data.latestScenes) ? data.latestScenes : null;
+    latestReceipt = data.latestReceipt || null;
+    latestSourceId = data.latestSourceId || null;
+    latestReview = data.latestReview || null;
+    feedbackRecords = Array.isArray(data.feedbackRecords) ? data.feedbackRecords.map((record) => ({ ...record })) : [];
+    feedbackEditingId = null;
+    feedbackVersionMeta = null;
+    feedbackSourceId = null;
+    resetFeedbackForm();
+
+    renderStyleCards();
+    renderShotCards();
+    if (data.prompt !== undefined && data.prompt !== null && data.prompt !== '') {
+      els.prompt.value = data.prompt;
+    } else {
+      buildPrompt();
+    }
+    renderAssetLibrary();
+    renderTimelineUI();
+    if (latestReview && latestReview.scenes && latestReview.hook && latestReview.rhythm && latestReview.mapping) {
+      renderReviewAnalysis(latestReview);
+    } else {
+      setReviewEmpty('先在上面渲染一条视频，这里会自动出现体检结果。');
+    }
+    if (latestReceipt && Array.isArray(latestReceipt.checks)) {
+      renderReceipt(latestReceipt);
+    } else {
+      setReceiptEmpty('还没有成片回执。先渲染一条视频。');
+    }
+    renderFeedbackRecords();
+    updateVersionFingerprint();
+    if (els.saveHint) {
+      els.saveHint.textContent = data.savedAt ? `已恢复 ${new Date(data.savedAt).toLocaleString('zh-CN', { hour12: false })}` : '已恢复上次自动保存';
+    }
+    return true;
+  } finally {
+    workspaceRestoring = false;
+  }
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function exportProjectFile() {
+  const workspace = collectWorkspace();
+  const payload = {
+    format: 'video-workbench-project',
+    schemaVersion: WORKSPACE_SCHEMA_VERSION,
+    appVersion: APP_VERSION,
+    exportedAt: new Date().toISOString(),
+    workspace,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const topic = (els.topic.value || '口播短片').replace(/[\\/:*?"<>|]+/g, '-').slice(0, 24) || '口播短片';
+  downloadBlob(blob, `${topic}-工程-${todayLocalDate()}.json`);
+  if (els.saveHint) els.saveHint.textContent = '工程文件已导出';
+}
+
+async function importProjectFile(event) {
+  const input = event.currentTarget;
+  const file = input.files && input.files[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    const workspace = parsed && parsed.workspace ? parsed.workspace : parsed;
+    if (!workspace || typeof workspace !== 'object' || (!workspace.fields && !workspace.code && !workspace.prompt)) {
+      throw new Error('文件不像这个工作台的工程文件');
+    }
+    if (!window.confirm('导入工程会覆盖当前工作台，继续？')) {
+      input.value = '';
+      return;
+    }
+    workspaceReady = false;
+    await writeWorkspaceToDb(workspace);
+    input.value = '';
+    location.reload();
+  } catch (err) {
+    input.value = '';
+    if (els.saveHint) els.saveHint.textContent = `导入失败：${err && err.message ? err.message : err}`;
+  }
+}
 
 function roundTimelineTime(value) {
   return Math.round(value * 100) / 100;
@@ -1954,6 +3256,7 @@ async function captureFrameThumb(win, canvas, time, duration) {
 
 async function registerRenderedSource({ code, cfg, duration, rawScenes, win, canvas, blob }) {
   const sourceId = `src-${++timelineSourceCounter}`;
+  const version = currentVersionInfo();
   const source = {
     id: sourceId,
     html: code,
@@ -1962,8 +3265,14 @@ async function registerRenderedSource({ code, cfg, duration, rawScenes, win, can
     fps: cfg.fps,
     duration,
     scenes: normalizeTimelineScenes(rawScenes, duration),
+    prompt: els.prompt.value,
+    styleId: selectedStyleId,
+    version,
+    receipt: null,
+    createdAt: Date.now(),
   };
   timelineSources.set(sourceId, source);
+  latestSourceId = sourceId;
 
   const scenes = source.scenes;
   const fullThumbTime = scenes.length ? (scenes[0].start + scenes[0].end) / 2 : duration / 2;
@@ -2018,6 +3327,7 @@ function renderAssetLibrary() {
     empty.className = 'asset-empty';
     empty.textContent = '还没有素材。先在上方渲染一次代码，整片和逐句分镜会出现在这里。';
     els.assetLibrary.appendChild(empty);
+    scheduleWorkspaceSave();
     return;
   }
 
@@ -2094,6 +3404,7 @@ function renderAssetLibrary() {
     card.append(top, thumb, name, meta, actions);
     els.assetLibrary.appendChild(card);
   });
+  scheduleWorkspaceSave();
 }
 
 async function removeAsset(assetId) {
@@ -2303,6 +3614,7 @@ function setActiveTrack(trackId) {
   if (!timeline.tracks[trackId]) return;
   timeline.activeTrack = trackId;
   updateActiveTrackUI();
+  scheduleWorkspaceSave();
 }
 
 function renderTimelineRuler() {
@@ -2372,6 +3684,7 @@ function selectClip(clipId) {
   updateActiveTrackUI();
   updateSelectedClipClasses();
   updateClipEditor();
+  scheduleWorkspaceSave();
 }
 
 function renderTimelineLanes() {
@@ -2418,6 +3731,7 @@ function renderTimelineUI() {
   updateTimelinePlayheadUI();
   updateTimelineButtons();
   updateClipEditor();
+  scheduleWorkspaceSave();
 }
 
 function applyClipEdit() {
@@ -2768,6 +4082,7 @@ async function exportTimeline() {
   els.timelineProgress.value = 0;
   updateTimelineButtons();
   setTimelineStatus('正在准备时间轴素材…');
+  setReceiptEmpty('正在导出时间轴，成片硬校验回执会在结束后生成…');
 
   let encoder = null;
   let muxer = null;
@@ -2855,12 +4170,32 @@ async function exportTimeline() {
     els.timelineProgress.value = 100;
     succeeded = true;
     setTimelineStatus(`时间轴导出完成：${duration.toFixed(2)} 秒 · ${width}×${height} @ ${fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。`, 'ok');
+    try {
+      const receipt = await validateTimelineOutput({
+        duration,
+        width,
+        height,
+        fps,
+        totalFrames,
+        chosen,
+        blobSize: blob.size,
+      });
+      renderReceipt(receipt);
+      setTimelineStatus(`时间轴导出完成：${duration.toFixed(2)} 秒 · ${width}×${height} @ ${fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。硬校验：${receipt.overall === 'pass' ? '通过' : (receipt.overall === 'warn' ? '需关注' : '未通过')}。`, receipt.overall === 'fail' ? 'warn' : 'ok');
+    } catch (receiptErr) {
+      console.error(receiptErr);
+      const failure = buildTimelineReceiptFailure(receiptErr);
+      renderReceipt(failure);
+      setTimelineStatus(`时间轴导出完成，但硬校验回执生成失败：${receiptErr && receiptErr.message ? receiptErr.message : receiptErr}`, 'warn');
+    }
   } catch (err) {
     if (String(err && err.message).includes('已取消导出')) {
       setTimelineStatus('已取消导出。', 'warn');
+      setReceiptEmpty('已取消时间轴导出，本次没有成片回执。');
     } else {
       console.error(err);
       setTimelineStatus(`时间轴导出失败：${err && err.message ? err.message : err}`, 'error');
+      setReceiptEmpty(`时间轴导出失败，未生成成片回执：${err && err.message ? err.message : err}`);
     }
     if (encoder) {
       try { encoder.close(); } catch (closeErr) { /* ignore */ }
@@ -2872,6 +4207,7 @@ async function exportTimeline() {
     if (!succeeded) els.timelineProgress.hidden = true;
     updateTimelineButtons();
     renderTimelinePreview();
+    scheduleWorkspaceSave();
   }
 }
 
@@ -2908,6 +4244,8 @@ async function startRender() {
   els.storyboardMeta.textContent = '';
   els.storyboardList.textContent = '';
   setReviewEmpty('正在渲染，体检结果会在这里出现…');
+  setReceiptEmpty('正在渲染，成片硬校验回执会在结束后生成…');
+  latestScenes = null;
   setStatus('正在加载 HTML 舞台…');
   if (currentObjectUrl) {
     URL.revokeObjectURL(currentObjectUrl);
@@ -3038,27 +4376,56 @@ async function startRender() {
     els.result.hidden = false;
     els.progress.value = 100;
     setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。可以先预览，再点下载。`, 'ok');
+    latestScenes = rawScenes;
     try {
       showReview(win, duration);
     } catch (reviewErr) {
       console.error(reviewErr);
       setReviewEmpty(`体检失败：${reviewErr && reviewErr.message ? reviewErr.message : reviewErr}`);
     }
+    let registeredSource = null;
     try {
       const registered = await registerRenderedSource({ code, cfg, duration, rawScenes, win, canvas, blob });
+      registeredSource = registered.source;
+      latestSourceId = registered.source.id;
       setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。已加入素材库（整片 + ${registered.source.scenes.length} 个分镜）。可以先预览，再点下载。`, 'ok');
     } catch (assetErr) {
       console.error(assetErr);
       setStatus(`完成：${duration} 秒，但加入素材库失败：${assetErr && assetErr.message ? assetErr.message : assetErr}`, 'warn');
     }
+    try {
+      const receipt = await validateCodeOutput({
+        win,
+        canvas,
+        cfg,
+        duration,
+        rawScenes,
+        totalFrames,
+        chosen,
+        blobSize: blob.size,
+      });
+      renderReceipt(receipt);
+      if (registeredSource) registeredSource.receipt = receipt;
+      const assetNote = registeredSource
+        ? `已加入素材库（整片 + ${registeredSource.scenes.length} 个分镜）`
+        : '素材库未更新';
+      setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。${assetNote}，体检和硬校验：${receipt.overall === 'pass' ? '通过' : (receipt.overall === 'warn' ? '需关注' : '未通过')}。`, receipt.overall === 'fail' ? 'warn' : 'ok');
+    } catch (receiptErr) {
+      console.error(receiptErr);
+      const failure = buildCodeReceiptFailure(receiptErr);
+      renderReceipt(failure);
+      setStatus(`渲染完成，但成片硬校验回执生成失败：${receiptErr && receiptErr.message ? receiptErr.message : receiptErr}`, 'warn');
+    }
   } catch (err) {
     if (String(err && err.message).includes('已取消渲染')) {
       setStatus('已取消渲染。', 'warn');
       setReviewEmpty('已取消渲染，本次没有体检结果。');
+      setReceiptEmpty('已取消渲染，本次没有成片回执。');
     } else {
       console.error(err);
       setStatus(`渲染失败：${err && err.message ? err.message : err}`, 'error');
       setReviewEmpty('渲染失败，无法生成本次体检。修复后重新渲染。');
+      setReceiptEmpty(`渲染失败，未生成成片回执：${err && err.message ? err.message : err}`);
     }
     if (encoder) {
       try { encoder.close(); } catch (e) {}
@@ -3067,6 +4434,7 @@ async function startRender() {
     if (frame) frame.remove();
     setBusy(false);
     cancelRequested = false;
+    scheduleWorkspaceSave();
   }
 }
 
@@ -3116,6 +4484,20 @@ els.clipApply.addEventListener('click', applyClipEdit);
 els.clipDelete.addEventListener('click', deleteSelectedClip);
 els.timelineRuler.addEventListener('pointerdown', startRulerScrub);
 els.copyReview.addEventListener('click', copyReviewReport);
+els.copyReceipt.addEventListener('click', copyReceiptText);
+els.exportProject.addEventListener('click', exportProjectFile);
+els.importProject.addEventListener('click', () => els.importProjectFile.click());
+els.importProjectFile.addEventListener('change', importProjectFile);
+els.fbPrefill.addEventListener('click', prefillFeedbackFromCurrent);
+els.fbSave.addEventListener('click', saveFeedbackRecord);
+els.fbClear.addEventListener('click', resetFeedbackForm);
+['duration', 'topic', 'audience', 'stuck', 'style', 'resolution', 'fps', 'code'].forEach((key) => {
+  if (!els[key]) return;
+  els[key].addEventListener('input', () => {
+    updateVersionFingerprint();
+    scheduleWorkspaceSave();
+  });
+});
 
 [els.trackLabelMain, els.trackLabelOverlay].forEach((label) => {
   label.addEventListener('click', () => setActiveTrack(label.dataset.track));
@@ -3143,10 +4525,47 @@ els.duration.addEventListener('change', () => {
   else els.duration.value = Math.min(100, Math.max(60, Math.round(v)));
 });
 
-// 初始化示例值
-renderStyleCards();
-renderShotCards();
-buildPrompt();
-renderAssetLibrary();
-renderTimelineUI();
-checkEnvironment();
+async function initWorkbench() {
+  let saved = null;
+  let restored = false;
+  try {
+    saved = await readWorkspaceFromDb();
+  } catch (err) {
+    console.error(err);
+    if (els.saveHint) els.saveHint.textContent = `自动保存不可用：${err && err.message ? err.message : err}`;
+  }
+  if (saved) {
+    try {
+      await restoreWorkspace(saved);
+      restored = true;
+    } catch (err) {
+      console.error(err);
+      if (els.saveHint) els.saveHint.textContent = `恢复工程失败：${err && err.message ? err.message : err}`;
+    }
+  } else {
+    renderStyleCards();
+    renderShotCards();
+    buildPrompt();
+    renderAssetLibrary();
+    renderTimelineUI();
+    renderFeedbackRecords();
+    setReviewEmpty('先在上面渲染一条视频，这里会自动出现体检结果。');
+    setReceiptEmpty('还没有成片回执。先渲染一条视频。');
+    if (els.saveHint) els.saveHint.textContent = '自动保存已开启（当前浏览器）';
+  }
+  workspaceReady = true;
+  updateVersionFingerprint();
+  checkEnvironment();
+  if (timeline.tracks.main.length || timeline.tracks.overlay.length) {
+    ensureTimelineStages()
+      .then(() => renderTimelinePreview())
+      .catch((err) => setTimelineStatus(`恢复后加载素材失败：${err && err.message ? err.message : err}`, 'error'));
+  }
+  if (!restored) scheduleWorkspaceSave(450);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && workspaceReady) saveWorkspaceNow();
+});
+
+initWorkbench();

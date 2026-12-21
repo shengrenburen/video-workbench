@@ -13,7 +13,7 @@
       <h1>口播短片工作台</h1>
       <p class="sub">M4 负责写脚本与代码，网页负责渲染、时间轴剪辑并导出 MP4</p>
     </div>
-    <span class="pill">v0.6 · 无声版</span>
+    <span class="pill">v0.7 · 无声版</span>
   </header>
 
   <main>
@@ -26,9 +26,23 @@
         <li>把 M4 返回的 HTML 原样贴到下方，点「渲染并导出 MP4」。渲染在本网页的浏览器里完成。</li>
         <li>需要用时间轴时，在「剪辑时间轴与素材库」里把整片或分镜素材拖到轨道，或点「＋」加到当前轨道；这一步需要能点击、拖动网页的模型（Computer Use）。</li>
         <li>看最下面的「单条片体检」：钩子、口播节奏、画面对应；体检报告可以复制给 M4 返修。第一版只有画面和字幕，声音暂未接入。</li>
+        <li>看「成片硬校验回执」确认技术项；发布后，把效果记到「发布反馈记录」，下次只改一个变量。</li>
       </ol>
       <p class="hint">这个页面必须用能被 M4 访问的地址打开；如果 M4 是云端任务，不能使用 <code>127.0.0.1</code> 或局域网地址。</p>
+      <p class="hint">工作台会自动保存在当前浏览器；也可以用下面的「工程保存」导出可恢复的工程文件。</p>
     </details>
+
+    <section class="card" id="projectCard">
+      <h2>工程保存</h2>
+      <div class="row wrap">
+        <button id="exportProject" type="button">导出工程文件</button>
+        <button id="importProject" type="button">导入工程文件</button>
+        <input id="importProjectFile" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p class="hint">当前工作台自动保存在本浏览器：脚本、提示词、scenes、素材库、时间轴和发布反馈记录。刷新会自动恢复；整片 MP4 需重新渲染 / 导出。</p>
+      <p id="saveHint" class="hint" aria-live="polite">等待恢复…</p>
+      <p class="hint">当前版本指纹：<code id="versionFingerprint">—</code></p>
+    </section>
 
     <section class="card">
       <h2><span class="num">1</span> 选一个视频风格模板</h2>
@@ -95,6 +109,7 @@
         <button id="copyPrompt">复制提示词</button>
         <span id="copyHint" class="hint" aria-live="polite"></span>
       </div>
+      <p class="hint">成片只讲选题：不出现 GitHub、仓库链接、联系方式、项目宣传或引流信息。</p>
     </section>
 
     <section class="card">
@@ -186,7 +201,7 @@
         <span class="hint">代码渲染成功后自动加入。拖动素材卡上的「⠿ 拖动」到指定轨道和时间；也可以先点当前轨道名，再点「＋」追加到该轨道末尾。</span>
       </div>
       <div id="assetLibrary" class="asset-library"></div>
-      <p class="hint">素材库和时间轴只保存在当前页面会话里，刷新会清空；剪好后请先导出。本版时间轴还没有音频轨。</p>
+      <p class="hint">工作台会自动保存素材库和时间轴，刷新后自动恢复；整片 MP4 需重新渲染或导出。本版时间轴还没有音频轨。</p>
     </section>
 
     <section class="card" id="reviewCard">
@@ -210,9 +225,63 @@
         </div>
       </div>
     </section>
+
+    <section class="card" id="receiptCard">
+      <h2><span class="num">7</span> 成片硬校验回执</h2>
+      <p class="hint">代码渲染或时间轴导出成功后自动生成；只检查技术稳定性，不代表内容好看。硬校验失败不会拦住下载，但会明确标红。</p>
+      <div id="receiptEmpty" class="review-empty">还没有成片回执。先渲染一条视频。</div>
+      <div id="receiptContent" hidden>
+        <div id="receiptSummary" class="receipt-summary"></div>
+        <div id="receiptChecks" class="receipt-checks"></div>
+        <div class="row">
+          <button id="copyReceipt" type="button">复制回执</button>
+          <span id="copyReceiptHint" class="hint" aria-live="polite"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="feedbackCard">
+      <h2><span class="num">8</span> 发布反馈记录</h2>
+      <p class="hint">每片一条；一次只改一个变量。数据保存在当前浏览器，也会随工程文件导出。发布后把完播、收藏、评论、分享和评论里的疑问写回来。</p>
+      <div id="feedbackForm" class="feedback-form">
+        <div class="row">
+          <div class="field"><label for="fbTopic">选题</label><input id="fbTopic" type="text" maxlength="200"></div>
+          <div class="field"><label for="fbHook">钩子句</label><input id="fbHook" type="text" maxlength="300"></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="fbShots">镜头卡 / 版本</label><input id="fbShots" type="text" maxlength="300"></div>
+          <div class="field"><label for="fbVersion">版本指纹</label><input id="fbVersion" type="text" readonly></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="fbCover">封面（说明或链接）</label><input id="fbCover" type="text" maxlength="300"></div>
+          <div class="field"><label for="fbPlatform">平台</label><input id="fbPlatform" type="text" maxlength="80"></div>
+          <div class="field"><label for="fbPublished">发布日期</label><input id="fbPublished" type="date"></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="fbViews">播放量</label><input id="fbViews" type="number" min="0" inputmode="numeric"></div>
+          <div class="field"><label for="fbCompletion">完播率 %</label><input id="fbCompletion" type="number" min="0" max="100" step="0.1" inputmode="decimal"></div>
+          <div class="field"><label for="fbFavorites">收藏</label><input id="fbFavorites" type="number" min="0" inputmode="numeric"></div>
+          <div class="field"><label for="fbComments">评论</label><input id="fbComments" type="number" min="0" inputmode="numeric"></div>
+          <div class="field"><label for="fbShares">分享</label><input id="fbShares" type="number" min="0" inputmode="numeric"></div>
+        </div>
+        <div class="field"><label for="fbQuestions">评论里的疑问 / 观察</label><textarea id="fbQuestions" rows="2" maxlength="2000"></textarea></div>
+        <div class="row">
+          <div class="field"><label for="fbVariable">本版只改的变量</label><input id="fbVariable" type="text" maxlength="200"></div>
+          <div class="field"><label for="fbNextVariable">下一版只改一个变量</label><input id="fbNextVariable" type="text" maxlength="200"></div>
+        </div>
+        <input id="fbId" type="hidden">
+        <div class="row wrap">
+          <button id="fbPrefill" type="button">用当前片子预填</button>
+          <button id="fbSave" type="button" class="primary">保存记录</button>
+          <button id="fbClear" type="button">清空表单</button>
+        </div>
+        <p id="fbStatus" class="hint" aria-live="polite"></p>
+      </div>
+      <div id="fbRecords" class="feedback-records"></div>
+    </section>
   </main>
 
-  <footer class="foot">渲染在本机浏览器完成，文件不会自动上传。声音（配音 / 音乐）将在下一版接入。</footer>
+  <footer class="foot">渲染在本机浏览器完成，文件不会自动上传。声音（配音 / 音乐）尚未接入。</footer>
 
   <script type="module" src="./app.js"></script>
 </body>
