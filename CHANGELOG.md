@@ -7,7 +7,7 @@
 
 ## v0.7 — 2026-12-21 — 工程保存、发布反馈和成片硬校验
 
-提交：[e12fe15](https://github.com/shengrenburen/video-workbench/commit/e12fe15)
+提交：[e12fe15](https://github.com/shengrenburen/video-workbench/commit/e12fe15) · [7397861](https://github.com/shengrenburen/video-workbench/commit/7397861)（渲染超时保护）
 
 这版先处理“做了两三条视频后”的三件优先事：发布反馈记录表、成片硬校验回执、工程保存 / 可恢复文件。音频和真正的透明分层还没有做，限制写在下面。
 
