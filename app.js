@@ -1603,6 +1603,39 @@ function normalizeReviewScenes(rawScenes, duration) {
   return scenes.sort((a, b) => a.start - b.start);
 }
 
+function findAnticipatedVisualTerms(scene, nextScene) {
+  if (!scene || !nextScene) return [];
+  const current = compactText(scene.text);
+  const visual = compactText(scene.visual);
+  const next = compactText(nextScene.text);
+  if (!current || !visual || !next) return [];
+  const stopTerms = new Set([
+    '一个', '什么', '这个', '那个', '没有', '可以', '已经', '自己', '我们', '你们', '他们',
+    '这里', '那里', '然后', '但是', '因为', '所以', '如果', '开始', '一句', '第一', '第二',
+    '最后', '里面', '上面', '下面', '左右', '中间', '右边', '左边', '两侧', '右侧', '左侧',
+    '画面', '镜头', '这样', '那样', '时候', '现在', '之后', '之前', '出来', '起来', '下来',
+    '一下', '一起', '不是', '只是', '还是', '就是', '真的', '可能', '需要', '应该', '直接',
+    '进行', '使用', '出现', '看到', '一张', '一条', '一次', '一点', '两只', '一只',
+  ]);
+  const candidates = new Set();
+  for (let len = 2; len <= 4; len++) {
+    for (let i = 0; i + len <= visual.length; i++) {
+      const term = visual.slice(i, i + len);
+      if (!current.includes(term) && next.includes(term)) candidates.add(term);
+    }
+  }
+  const ordered = [...candidates]
+    .filter((term) => !stopTerms.has(term))
+    .sort((a, b) => b.length - a.length);
+  const picked = [];
+  for (const term of ordered) {
+    if (picked.some((existing) => existing.includes(term))) continue;
+    picked.push(term);
+    if (picked.length >= 3) break;
+  }
+  return picked;
+}
+
 function analyzeReview(rawScenes, duration) {
   const scenes = normalizeReviewScenes(rawScenes, duration);
   if (!scenes.length) return null;
@@ -1657,6 +1690,17 @@ function analyzeReview(rawScenes, duration) {
       rhythmFlags.push(flag);
     }
   });
+  const avgRate = totalSceneDuration > 0 ? totalChars / totalSceneDuration : 0;
+  const rates = scenes.map((scene) => scene.rate);
+  const rateMin = Math.min(...rates);
+  const rateMax = Math.max(...rates);
+  const rateVariance = rates.reduce((sum, rate) => sum + Math.pow(rate - avgRate, 2), 0) / rates.length;
+  const rateCv = avgRate > 0 ? Math.sqrt(rateVariance) / avgRate : 0;
+  if (scenes.length >= 5 && rateCv <= 0.015 && rateMax - rateMin <= 0.35) {
+    rhythmFlags.push(
+      `各句估算语速几乎一致（${rateMin.toFixed(2)}–${rateMax.toFixed(2)} 字/秒，波动 ${(rateCv * 100).toFixed(1)}%），可能是按字数机械配时；没有真实配音，需人工确认停顿和重音`,
+    );
+  }
 
   const first = scenes[0];
   const hookType = classifyHookType(first.text);
@@ -1700,6 +1744,15 @@ function analyzeReview(rawScenes, duration) {
       visualSeen.set(scene.visual, index);
     }
   });
+  const anticipatedFlags = [];
+  for (let i = 0; i < scenes.length - 1; i++) {
+    const terms = findAnticipatedVisualTerms(scenes[i], scenes[i + 1]);
+    if (!terms.length) continue;
+    const termText = terms.map((term) => `「${term}」`).join('');
+    scenes[i].flags.push(`疑似提前带出下一句概念（visual：${termText}）`);
+    mappingFlags.push(`第 ${i + 1} 句 visual 里出现下一句台词词${termText}，疑似提前带出下一句概念，需看片确认`);
+    anticipatedFlags.push({ index: i + 1, terms });
+  }
   if (missingShot) mappingFlags.push(`有 ${missingShot} 个场景没有填 shot`);
   if (unknownShot) mappingFlags.push(`有 ${unknownShot} 个场景用了未知镜头卡：${[...unknownShots].join('、')}`);
   if (missingVisual) mappingFlags.push(`有 ${missingVisual} 个场景没有写 visual`);
@@ -1726,7 +1779,6 @@ function analyzeReview(rawScenes, duration) {
     mappingFlags.push(`字幕里出现外链、联系方式或引流词（第 ${linkScenes.join('、')} 句）`);
   }
 
-  const avgRate = totalSceneDuration > 0 ? totalChars / totalSceneDuration : 0;
   const avgScene = totalSceneDuration / scenes.length;
   const targetMin = Math.round(duration * 4);
   const targetMax = Math.round(duration * 4.5);
@@ -1754,21 +1806,25 @@ function analyzeReview(rawScenes, duration) {
   const rhythm = {
     lines: [
       `全片约 ${totalChars} 字；按 4–4.5 字/秒目标 ${targetMin}–${targetMax} 字。`,
-      `场景 ${scenes.length} 个；平均每镜 ${avgScene.toFixed(1)} 秒；动态估算 ${avgRate.toFixed(1)} 字/秒；最长 ${longest.toFixed(1)} 秒。`,
+      `场景 ${scenes.length} 个；平均每镜 ${avgScene.toFixed(1)} 秒；平均估算 ${avgRate.toFixed(1)} 字/秒；最长 ${longest.toFixed(1)} 秒。`,
+      `各句估算语速 ${rateMin.toFixed(2)}–${rateMax.toFixed(2)} 字/秒；波动 ${(rateCv * 100).toFixed(1)}%。`,
     ],
     flags: rhythmFlags,
-    chips: [`场景 ${scenes.length}`, `平均 ${avgRate.toFixed(1)} 字/秒`, `最长 ${longest.toFixed(1)} 秒`],
-    note: '没有真实配音，节奏按字幕字数 ÷ scene 时长估算；真实语速、停顿和重音要听成片。各单句时长应根据字数动态调整，避免机械匀速，避免机械匀速。',
+    chips: [`场景 ${scenes.length}`, `平均 ${avgRate.toFixed(1)} 字/秒`, `最长 ${longest.toFixed(1)} 秒`, `语速差 ${(rateMax - rateMin).toFixed(2)}`],
+    note: '没有真实配音，节奏按字幕字数 ÷ scene 时长估算；真实语速、停顿和重音要听成片。句速完全均匀时只作为提醒，不等于自动判错。',
   };
 
   const mapping = {
     lines: [
       `镜头卡：${shotSummary}`,
       `缺 shot ${missingShot} 个 / 未知 shot ${unknownShot} 个 / 缺 visual ${missingVisual} 个 / 重复 visual ${duplicateVisualCount} 个。`,
+      ...(anticipatedFlags.length
+        ? [`visual 与下一句台词出现重词 ${anticipatedFlags.length} 句，疑似提前带出下一句，需看片确认（${anticipatedFlags.map((item) => `第 ${item.index} 句`).join('、')}）。`]
+        : []),
     ],
     flags: mappingFlags,
-    chips: [`镜头卡 ${uniqueShots} 种`, `重复画面 ${duplicateVisualCount}`],
-    note: '自动只检查结构和镜头卡使用；每句画面是否真的解释这句，需要看片或评审。',
+    chips: [`镜头卡 ${uniqueShots} 种`, `重复画面 ${duplicateVisualCount}`, ...(anticipatedFlags.length ? [`疑似提前 ${anticipatedFlags.length} 句`] : [])],
+    note: '自动只检查结构、镜头卡使用和 visual 与下一句台词的重词；每句画面是否真的解释这句，需要看片或评审。',
   };
 
   const reportLines = [
@@ -1789,7 +1845,7 @@ function analyzeReview(rawScenes, duration) {
     '【3. 画面对应】',
     ...mapping.lines,
     `自动提醒：${mapping.flags.length ? mapping.flags.join('；') : '无'}`,
-    '说明：自动只检查结构和镜头卡使用；每句画面是否真的解释这句，需要看片或评审。部分画面可能提前带出下一句概念，属于语义错位，需标记。',
+    '说明：自动只检查结构、镜头卡使用和 visual 与下一句台词的重词；每句画面是否真的解释这句，需要看片或评审。',
     '',
     '【逐句】',
     ...scenes.map((scene, index) => {
@@ -4445,7 +4501,14 @@ async function startRender() {
       const assetNote = registeredSource
         ? `已加入素材库（整片 + ${registeredSource.scenes.length} 个分镜）`
         : '素材库未更新';
-      setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。${assetNote}，体检和硬校验：${receipt.overall === 'pass' ? '通过' : (receipt.overall === 'warn' ? '需关注' : '未通过')}。`, receipt.overall === 'fail' ? 'warn' : 'ok');
+      const reviewGates = latestReview
+        ? [latestReview.hook, latestReview.rhythm, latestReview.mapping].filter(Boolean)
+        : [];
+      const reviewFlagCount = reviewGates.reduce((count, gate) => count + (Array.isArray(gate.flags) ? gate.flags.length : 0), 0);
+      const reviewLabel = !latestReview ? '未生成' : (reviewFlagCount ? '需关注' : '通过');
+      const receiptLabel = receipt.overall === 'pass' ? '通过' : (receipt.overall === 'warn' ? '需关注' : '未通过');
+      const statusTone = receipt.overall !== 'pass' || reviewFlagCount ? 'warn' : 'ok';
+      setStatus(`完成：${duration} 秒 · ${cfg.width}×${cfg.height} @ ${cfg.fps}fps · ${(blob.size / 1024 / 1024).toFixed(2)} MB。${assetNote}，体检：${reviewLabel}，硬校验：${receiptLabel}。`, statusTone);
     } catch (receiptErr) {
       console.error(receiptErr);
       const failure = buildCodeReceiptFailure(receiptErr);
