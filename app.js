@@ -1758,7 +1758,7 @@ function analyzeReview(rawScenes, duration) {
     ],
     flags: rhythmFlags,
     chips: [`场景 ${scenes.length}`, `平均 ${avgRate.toFixed(1)} 字/秒`, `最长 ${longest.toFixed(1)} 秒`],
-    note: '没有真实配音，节奏按字幕字数 ÷ scene 时长估算；真实语速、停顿和重音要听成片。各单句时长应根据字数动态调整，避免机械匀速。',
+    note: '没有真实配音，节奏按字幕字数 ÷ scene 时长估算；真实语速、停顿和重音要听成片。各单句时长应根据字数动态调整，避免机械匀速，避免机械匀速。',
   };
 
   const mapping = {
